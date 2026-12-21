@@ -1,7 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import { writeFileSync, mkdirSync } from "node:fs";
 
-const BACKEND = () => test.info().project.name as "wasm" | "webgpu";
+const BACKEND = () => (test.info().project.name.startsWith("webgpu") ? "webgpu" : "wasm") as "wasm" | "webgpu";
+const PROJECT = () => test.info().project.name;
 const results: Record<string, unknown> = {};
 
 /** Fail on any request that leaves the page's origin or carries a body (no image upload). */
@@ -31,7 +32,7 @@ async function open(page: Page, features = ["detect"]) {
 
 test.afterAll(() => {
   mkdirSync("bench/out", { recursive: true });
-  writeFileSync(`bench/out/results-${BACKEND()}.json`, JSON.stringify(results, null, 2));
+  writeFileSync(`bench/out/results-${PROJECT()}.json`, JSON.stringify(results, null, 2));
 });
 
 test("detect + landmarks + embed on the sample faces", async ({ page }) => {
@@ -245,4 +246,66 @@ test("quality engine adapter for <face-capture>", async ({ page }) => {
   expect(r.good.ids).toEqual(["singleFace", "faceSize", "inFrame", "brightness", "sharpness", "pose", "eyesOpen"]);
   expect(r.group.failed).toContain("singleFace");
   expect(r.strict.passed).toBe(false);
+});
+
+test("lossless metadata strip: JPEG, PNG, WebP keep image bytes and pixels", async ({ page }) => {
+  const bad = guardNetwork(page);
+  await page.goto("/test/harness.html");
+  await page.waitForFunction(() => (window as any).HREADY === true);
+  const r = await page.evaluate(async () => {
+    const { FK } = window as any;
+    const pixels = async (b: Blob) => {
+      const bmp = await createImageBitmap(b, { imageOrientation: "from-image" } as any);
+      const c = new OffscreenCanvas(bmp.width, bmp.height); const g = c.getContext("2d")!;
+      g.drawImage(bmp, 0, 0);
+      const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+      let h = 0; for (let i = 0; i < d.length; i += 97) h = (h * 31 + d[i]) >>> 0;
+      return { w: bmp.width, h: bmp.height, hash: h, len: d.length };
+    };
+    // The compressed image data must be copied byte for byte: three 8 KB windows from the
+    // original's image data (25%, 50%, 70% into the file) must appear unchanged in the output.
+    const latin = (x: Uint8Array) => new TextDecoder("latin1").decode(x);
+    const sameData = (a: Uint8Array, b: Uint8Array) => {
+      const bs = latin(b);
+      return [0.25, 0.5, 0.7].every((f) => { const o = Math.floor(a.length * f); return bs.includes(latin(a.subarray(o, o + 8192))); });
+    };
+    const out: Record<string, unknown> = {};
+    for (const f of ["with-metadata.jpg", "with-metadata.png", "with-metadata.webp", "rotated-gps.jpg"]) {
+      const blob = await (await fetch("/test/fixtures/" + f)).blob();
+      const before = await FK.readMetadata(blob);
+      const clean = await FK.stripMetadata(blob);
+      const after = await FK.readMetadata(clean);
+      const a = new Uint8Array(await blob.arrayBuffer()), b = new Uint8Array(await clean.arrayBuffer());
+      const text = new TextDecoder("latin1").decode(b);
+      const p1 = await pixels(blob), p2 = await pixels(clean);
+      const lossy = await FK.stripMetadata(blob, { lossless: false });
+      out[f] = {
+        type: clean.type, bytesBefore: a.length, bytesAfter: b.length, lossyBytes: lossy.size,
+        before: { has: before.hasMetadata, gps: !!before.gps }, after: { has: after.hasMetadata, keys: Object.keys(after.raw), gps: !!after.gps },
+        markers: ["http://ns.adobe.com/xap", "Photoshop 3.0", "TestCam", "Fixture", "8BIM", "eXIf", "iTXt", "tEXt", "GPS"].filter((m) => text.includes(m)),
+        samePixels: p1.hash === p2.hash && p1.w === p2.w && p1.h === p2.h, size: [p2.w, p2.h],
+        sameImageData: sameData(a, b),
+      };
+    }
+    let threw = "";
+    try { await FK.stripMetadata(new Blob([new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0])], { type: "image/gif" }), { lossless: true }); } catch (e: any) { threw = e.message; }
+    out.gifLosslessError = threw;
+    return out;
+  });
+  console.log(JSON.stringify(r, null, 1));
+  const m = r as any;
+  for (const f of ["with-metadata.jpg", "with-metadata.png", "with-metadata.webp", "rotated-gps.jpg"]) {
+    expect(m[f].before.has, f).toBe(true);
+    expect(m[f].after.has, f).toBe(false);
+    expect(m[f].after.gps, f).toBe(false);
+    expect(m[f].markers, f).toEqual([]);
+    expect(m[f].samePixels, f).toBe(true);
+    expect(m[f].sameImageData, f).toBe(true);
+    expect(m[f].bytesAfter, f).toBeLessThan(m[f].bytesBefore);
+  }
+  expect(m["with-metadata.webp"].before.gps).toBe(true);
+  expect(m["rotated-gps.jpg"].after.keys).toEqual(["Orientation"]);
+  expect(m["rotated-gps.jpg"].size).toEqual([800, 800]);
+  expect(m.gifLosslessError).toContain("lossless");
+  expect(bad).toEqual([]);
 });

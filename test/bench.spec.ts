@@ -3,7 +3,8 @@ import { execSync } from "node:child_process";
 import { writeFileSync, mkdirSync } from "node:fs";
 
 // Benchmarks. Run: npx playwright test bench --project=wasm (and --project=webgpu)
-const BACKEND = () => test.info().project.name as "wasm" | "webgpu";
+const BACKEND = () => (test.info().project.name.startsWith("webgpu") ? "webgpu" : "wasm") as "wasm" | "webgpu";
+const PROJECT = () => test.info().project.name;
 // The test boxes have no GPU, so WebGPU runs on SwiftShader (software) and is far too slow to benchmark there.
 // Run this file with --project=webgpu only on a machine with a real GPU (BENCH_WEBGPU=1).
 test.beforeEach(({}, info) => {
@@ -12,7 +13,7 @@ test.beforeEach(({}, info) => {
 const out: Record<string, unknown> = {};
 const save = () => {
   mkdirSync("bench/out", { recursive: true });
-  writeFileSync(`bench/out/bench-${BACKEND()}.json`, JSON.stringify(out, null, 2));
+  writeFileSync(`bench/out/bench-${PROJECT()}.json`, JSON.stringify(out, null, 2));
 };
 
 function chromeRssMb(): number {
@@ -107,7 +108,8 @@ test("speed per 12 MP photo", async ({ page }) => {
       "embed, one face (12 MP photo)": await time(() => kit.embed(bmp, faces[0])),
       "quality (800 px selfie)": await time(() => kit.quality(small)),
       "redact blur, 20 faces on 12 MP canvas": await time(async () => { const c = new OffscreenCanvas(4000, 3000); c.getContext("2d")!.drawImage(bmp, 0, 0); FK.redact(c, faces, { style: "blur" }); }),
-      "stripMetadata 12 MP JPEG": await time(() => FK.stripMetadata(jpeg)),
+      "stripMetadata 12 MP JPEG, lossless": await time(() => FK.stripMetadata(jpeg)),
+      "stripMetadata 12 MP JPEG, re-encode": await time(() => FK.stripMetadata(jpeg, { lossless: false })),
       backend: kit.backend,
     };
   });

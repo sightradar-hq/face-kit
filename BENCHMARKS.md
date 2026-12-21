@@ -64,7 +64,8 @@ One 4000x3000 (12 MP) JPEG with 20 faces, median of 5 runs after one warm-up.
 | `embed`, one face | 166 ms |
 | `quality`, 800 px selfie | 60 ms |
 | `redact` blur, 20 faces on the 12 MP canvas | 84 ms |
-| `stripMetadata`, 12 MP JPEG | 76 ms |
+| `stripMetadata`, 12 MP JPEG, lossless (default) | 3 ms |
+| `stripMetadata`, 12 MP JPEG, re-encode (`lossless: false`) | 76–83 ms |
 | Load models (`createFaceKit` with detect) | 313 ms (local server) |
 
 **WebGPU:** the test servers have no GPU, so Chromium's WebGPU ran on SwiftShader (a software rasteriser). It works: the whole functional suite passes on WebGPU (same 4 faces on the sample; similarity scores within 0.025 of WASM, every pair on the same side of the threshold). But software WebGPU is far slower than WASM (about 3.2 s for a 900 px detect), so the number says nothing about real GPUs and is not used here. WebGPU numbers on real hardware will be added; until then `backend: "wasm"` is the safe choice for these small models.
@@ -82,7 +83,18 @@ No crash, and memory stayed flat after the first photos (no leak). 200 photos to
 
 ## Metadata stripping
 
-A JPEG with EXIF (camera make, model, lens, software, date), GPS, XMP (creator and GPS) and IPTC (by-line) blocks was passed through `stripMetadata` to JPEG, PNG and WebP. Each output was re-read with exifr and scanned byte by byte for `Exif`, `http://ns.adobe.com/xap`, `Photoshop 3.0`, `8BIM`, `eXIf`, `iTXt` and the fixture's own strings. All three outputs: no metadata found, no markers found.
+Fixtures: a JPEG with EXIF (camera make, model, lens, software, date), GPS, XMP (creator and GPS) and IPTC (by-line); a PNG with eXIf, tEXt and iTXt (XMP) chunks; a WebP with EXIF and XMP chunks; and a JPEG stored rotated (orientation 6) with GPS.
+
+**Lossless (default, 0.1.2+).** Every output was re-read with exifr (and face-kit's own WebP chunk reader) and scanned byte by byte for `http://ns.adobe.com/xap`, `Photoshop 3.0`, `8BIM`, `eXIf`, `iTXt`, `tEXt`, `GPS` and the fixtures' own strings: none found, no GPS. Three 8 KB windows of the original image data were found unchanged in each output, and the decoded pixels were identical. The rotated JPEG kept only its `Orientation` tag and still decodes upright (800x800).
+
+| File | Before | After (lossless) | Re-encode instead |
+|---|---|---|---|
+| JPEG with EXIF, GPS, XMP, IPTC | 200,818 B | 200,027 B | 160,864 B (re-compressed) |
+| PNG with eXIf, tEXt, iTXt | 629,522 B | 628,723 B | 761,283 B |
+| WebP with EXIF, XMP | 87,204 B | 86,548 B | 106,938 B (re-compressed) |
+| Rotated JPEG with GPS | 200,251 B | 200,063 B | 161,046 B |
+
+**Re-encode** (`lossless: false`, other formats, or a different output type): the JPEG fixture re-encoded to JPEG, PNG and WebP also had no metadata and no markers when re-read.
 
 ## Embedding sanity (SFace int8)
 

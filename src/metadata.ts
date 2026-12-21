@@ -1,5 +1,6 @@
 import type { ImageMetadata, StripOptions } from "./types.js";
 import { makeCanvas, ctx2d } from "./image.js";
+import { detectFormat, stripMetadataBytes, webpMetadata } from "./lossless.js";
 
 async function exifr() {
   const m: any = await import("exifr");
@@ -18,8 +19,24 @@ export async function readMetadata(blob: Blob): Promise<ImageMetadata> {
   } catch {
     raw = {};
   }
+  // exifr does not read WebP containers: pull their EXIF and XMP chunks out ourselves.
+  if (Object.keys(raw).length === 0 && (blob.type === "image/webp" || blob.size >= 12)) {
+    try {
+      const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+      if (detectFormat(head) === "webp") {
+        const w = webpMetadata(new Uint8Array(await blob.arrayBuffer()));
+        if (w.exif) {
+          try { raw = { ...((await ex.parse(w.exif, { tiff: true, exif: true, gps: true, mergeOutput: true, translateValues: true, reviveValues: true })) ?? {}) }; } catch { raw = { EXIF: "unreadable" }; }
+          if (Object.keys(raw).length === 0) raw = { EXIF: `${w.exif.length} bytes` };
+        }
+        if (w.xmp) raw = { ...raw, XMP: w.xmp };
+      }
+    } catch { /* keep what we have */ }
+  }
   const r = raw as any;
-  const out: ImageMetadata = { raw, hasMetadata: Object.keys(raw).length > 0 };
+  // An orientation-only EXIF block (kept by the lossless strip so photos stay upright) is not personal metadata.
+  const personal = Object.keys(raw).filter((k) => !STRUCTURAL.has(k));
+  const out: ImageMetadata = { raw, hasMetadata: personal.length > 0 };
   if (typeof r.latitude === "number" && typeof r.longitude === "number") {
     out.gps = { latitude: r.latitude, longitude: r.longitude };
     if (typeof r.GPSAltitude === "number") out.gps.altitude = r.GPSAltitude;
@@ -31,14 +48,41 @@ export async function readMetadata(blob: Blob): Promise<ImageMetadata> {
   return out;
 }
 
+const STRUCTURAL = new Set(["Orientation"]);
 const KEEP = new Set(["image/jpeg", "image/png", "image/webp"]);
+const MIME = { jpeg: "image/jpeg", png: "image/png", webp: "image/webp" } as const;
 
 /**
- * Re-encode the image through a canvas, which writes a new file with no EXIF, GPS, XMP, IPTC
- * or maker notes. The EXIF orientation is applied to the pixels first, so the photo stays upright.
- * Note: the colour profile is not carried over (the output is sRGB).
+ * Remove EXIF, GPS, XMP, IPTC, comments and maker notes from a photo.
+ *
+ * Lossless (the default for JPEG, PNG and WebP): the metadata blocks are cut out and the image
+ * data is copied byte for byte, so there is no re-compression and the pixels are identical.
+ * The colour profile is kept, and a JPEG stored rotated keeps a tiny EXIF block that holds only
+ * the orientation, so it still displays upright.
+ *
+ * Re-encode (other formats such as HEIC, `lossless: false`, or a different output `type`):
+ * the image is drawn on a canvas and saved again. EXIF orientation is applied to the pixels,
+ * the output is sRGB, and JPEG/WebP are re-compressed at `quality`.
  */
 export async function stripMetadata(blob: Blob, opts: StripOptions = {}): Promise<Blob> {
+  if (opts.lossless !== false) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const format = detectFormat(bytes);
+    if ((format === "jpeg" || format === "png" || format === "webp") && (!opts.type || opts.type === MIME[format])) {
+      let orientation: number | undefined;
+      if (format === "jpeg") {
+        try { orientation = await (await exifr()).orientation(blob); } catch { orientation = undefined; }
+      }
+      const res = stripMetadataBytes(bytes, { orientation });
+      if (res) return new Blob([res.bytes as BlobPart], { type: MIME[format] });
+    } else if (opts.lossless === true) {
+      throw new Error(`face-kit: lossless strip supports JPEG, PNG and WebP in their own format (got ${format}${opts.type ? " -> " + opts.type : ""})`);
+    }
+  }
+  return reencode(blob, opts);
+}
+
+async function reencode(blob: Blob, opts: StripOptions): Promise<Blob> {
   const type = opts.type ?? (KEEP.has(blob.type) ? (blob.type as StripOptions["type"]) : "image/jpeg")!;
   const bmp = await createImageBitmap(blob, { imageOrientation: "from-image" } as ImageBitmapOptions);
   try {

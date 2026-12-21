@@ -31,3 +31,37 @@ const head = jpg.subarray(0, 4 + exifLen);
 jpg = Buffer.concat([head, seg(0xe1, xmp), seg(0xed, ps), jpg.subarray(4 + exifLen)]);
 writeFileSync("test/fixtures/with-metadata.jpg", jpg);
 console.log("wrote test/fixtures/with-metadata.jpg", jpg.length);
+
+// ---- PNG and WebP with EXIF + XMP, and a rotated JPEG (orientation 6) with GPS.
+import { crc32 } from "node:zlib";
+const tiff = Buffer.from(piexif.dump(exif), "binary").subarray(6); // drop "Exif\0\0"
+const xmpPacket = xmp.subarray(xmp.indexOf(0) + 1);
+
+const pngChunk = (type, data) => {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type, "latin1"), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td) >>> 0);
+  return Buffer.concat([len, td, crc]);
+};
+const png = readFileSync("test/fixtures/face-b.png");
+const ihdrEnd = 8 + 12 + png.readUInt32BE(8);
+const itxt = Buffer.concat([Buffer.from("XML:com.adobe.xmp\0\0\0\0\0", "latin1"), xmpPacket]);
+writeFileSync("test/fixtures/with-metadata.png", Buffer.concat([
+  png.subarray(0, ihdrEnd), pngChunk("eXIf", tiff), pngChunk("tEXt", Buffer.from("Author\0Fixture Author", "latin1")),
+  pngChunk("iTXt", itxt), png.subarray(ihdrEnd),
+]));
+
+const webp = readFileSync("test/fixtures/face-a.webp");
+const vp8 = webp.subarray(12);
+const riffChunk = (type, data) => {
+  const h = Buffer.alloc(8); h.write(type, 0, "latin1"); h.writeUInt32LE(data.length, 4);
+  return Buffer.concat([h, data, data.length & 1 ? Buffer.alloc(1) : Buffer.alloc(0)]);
+};
+const vp8x = Buffer.alloc(10); vp8x[0] = 0x08 | 0x04; vp8x.writeUIntLE(800 - 1, 4, 3); vp8x.writeUIntLE(800 - 1, 7, 3);
+const body = Buffer.concat([Buffer.from("WEBP"), riffChunk("VP8X", vp8x), vp8, riffChunk("EXIF", tiff), riffChunk("XMP ", xmpPacket)]);
+const riff = Buffer.alloc(8); riff.write("RIFF"); riff.writeUInt32LE(body.length, 4);
+writeFileSync("test/fixtures/with-metadata.webp", Buffer.concat([riff, body]));
+
+const rotExif = { "0th": { [piexif.ImageIFD.Orientation]: 6, [piexif.ImageIFD.Make]: "TestCam" }, GPS: exif.GPS };
+writeFileSync("test/fixtures/rotated-gps.jpg", Buffer.from(piexif.insert(piexif.dump(rotExif), src), "binary"));
+console.log("wrote with-metadata.png, with-metadata.webp, rotated-gps.jpg");

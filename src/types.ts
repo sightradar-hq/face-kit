@@ -149,12 +149,18 @@ export interface ImageMetadata {
   date?: Date;
   /** Every tag exifr found (EXIF, GPS, XMP, IPTC, ICC), keyed by tag name. */
   raw: Record<string, unknown>;
-  /** True when the file had any EXIF, GPS, XMP or IPTC block. */
+  /** True when the file has any EXIF, GPS, XMP or IPTC data other than the image orientation. */
   hasMetadata: boolean;
 }
 
 export interface StripOptions {
-  /** Output type. Default: same as input for JPEG/PNG/WebP, else image/jpeg. */
+  /**
+   * true: cut the metadata out without re-encoding (JPEG, PNG, WebP only; throws otherwise).
+   * false: always re-encode through a canvas.
+   * Default: lossless when the format allows it and `type` is unset or the same, else re-encode.
+   */
+  lossless?: boolean;
+  /** Output type. Default: same as input for JPEG/PNG/WebP, else image/jpeg. A different type forces a re-encode. */
   type?: "image/jpeg" | "image/png" | "image/webp";
   /** Encoder quality for JPEG/WebP, 0..1. Default 0.92. */
   quality?: number;

@@ -33,7 +33,7 @@ export interface FaceKit {
 }
 
 /** Library version. */
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2";
 
 export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceKit> {
   let assetsBase = options.assetsBase ?? "/face-kit/";

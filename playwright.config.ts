@@ -12,6 +12,8 @@ export default defineConfig({
   webServer: { command: "node test/server.mjs 4310", url: "http://localhost:4310/package.json", reuseExistingServer: true },
   projects: [
     { name: "wasm", use: { browserName: "chromium" } },
+    // Real GPU (for example Metal on a Mac): only unlock WebGPU, no software adapter.
+    { name: "webgpu-hw", use: { browserName: "chromium", launchOptions: { executablePath: exe, args: ["--enable-unsafe-webgpu", "--enable-precise-memory-info", "--js-flags=--expose-gc"] } } },
     { name: "webgpu", use: { browserName: "chromium", launchOptions: { executablePath: exe, args: ["--enable-precise-memory-info", "--js-flags=--expose-gc", ...gpuArgs] } } },
   ],
 });

@@ -21,7 +21,7 @@ face-kit is a maintained alternative to [face-api.js](https://github.com/justadu
 | Face embedding | SFace, 128-d, int8 (OpenCV Zoo) | 128-d ResNet-34 |
 | Blur / pixelate faces | `redact()` | not included |
 | Selfie quality (size, sharpness, light, pose, eyes open) | `kit.quality()` | not included |
-| Strip EXIF / GPS / XMP | `stripMetadata()` | not included |
+| Strip EXIF / GPS / XMP (lossless for JPEG, PNG, WebP) | `stripMetadata()` | not included |
 | Runtime | ONNX Runtime Web 1.31 (WASM, WebGPU) + MediaPipe Tasks 1.5 | TensorFlow.js 1.7 |
 | Maintained | yes | last release March 2020 |
 | Age, gender, expression | no | yes |
@@ -94,7 +94,7 @@ kit.dispose();
 
 redact(canvas, faces, { style: "blur" | "pixelate" | "box", pad: 0.2, shape: "rect" | "ellipse" });
 await readMetadata(blob);   // => { gps?, camera?, date?, raw, hasMetadata }
-await stripMetadata(blob);  // => Blob re-encoded without EXIF, GPS, XMP, IPTC
+await stripMetadata(blob);  // => Blob without EXIF, GPS, XMP, IPTC; lossless for JPEG/PNG/WebP
 ```
 
 `img` can be an `ImageBitmap`, `Blob`/`File`, `ImageData`, `HTMLImageElement`, `HTMLCanvasElement`, `OffscreenCanvas`, `HTMLVideoElement` or `VideoFrame`. Blobs are decoded with their EXIF orientation applied. All coordinates are pixels in the (oriented) original image.
@@ -180,7 +180,7 @@ Measured in headless Chromium on a 4-vCPU Linux server, no GPU. Full numbers and
 | `landmarks`, one face | 18 ms |
 | `embed`, one face | 166 ms |
 | `redact` 20 faces | 84 ms |
-| `stripMetadata` | 76 ms |
+| `stripMetadata` (lossless) | 3 ms |
 
 On synthetic 12 MP group photos, the default settings found every face 24 px wide or larger (and 92% of all faces down to 12 px with `minFacePx: 12`); a single downscaled pass missed every face under about 48 px. 200 photos in a row ran with flat memory. On 400 real crowd photos (about 1 MP) with `minFacePx: 10`, it found 93% of faces 32 px or wider and 87% of faces 16 px or wider, at 287 ms per photo.
 
@@ -190,7 +190,7 @@ On synthetic 12 MP group photos, the default settings found every face 24 px wid
 - **No liveness or anti-spoofing.** `kit.quality` checks photo quality, not whether a real person is in front of the camera.
 - **Recall is not 100%.** Tiny (under ~12 px), heavily blurred, masked and side-on faces are missed. For privacy blurring, add manual review.
 - **Landmarks are geometry, not identity.** Pose angles are estimates; treat them as "roughly facing the camera" checks.
-- **Metadata stripping re-encodes the image.** The colour profile is not carried over (the output is sRGB) and JPEG/WebP are re-compressed (quality 0.92 by default). HEIC input is only decoded where the browser supports it (Safari).
+- **Metadata stripping** is lossless for JPEG, PNG and WebP: the metadata blocks are cut out and the image data is copied byte for byte (same pixels, colour profile kept; a rotated JPEG keeps only its orientation tag so it stays upright). Other formats, such as HEIC, are re-encoded through a canvas (sRGB, JPEG quality 0.92), and HEIC is only decoded where the browser supports it (Safari). `stripMetadata(blob, { lossless: false })` forces a re-encode; `{ lossless: true }` throws instead of re-encoding.
 - **Download size.** WASM runtimes plus models are 30–70 MB before compression, depending on features. Load them in a worker after the page is interactive.
 - **WebGPU** is opt-in (`backend: "webgpu"`, falls back to WASM without an adapter). It is not yet measured on real GPUs, so `backend: "auto"` currently uses WASM. MediaPipe always runs on its CPU path, which avoids slow GPU shader compiles on iOS.
 
