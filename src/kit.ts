@@ -8,8 +8,9 @@ import { detectYunet, planRegions } from "./yunet.js";
 import { nms } from "./nms.js";
 import { createBlazeFace, createLandmarker, detectBlazeFace, runLandmarks } from "./mediapipe.js";
 import { alignFace, runSFace, similarity, DEFAULT_THRESHOLD } from "./embed.js";
-import { DEFAULT_QUALITY, faceStats, scoreQuality } from "./quality.js";
+import { faceStats, qualityThresholds, scoreQuality } from "./quality.js";
 import { installNetworkGuard } from "./guard.js";
+import { num, bool, oneOf } from "./options.js";
 import { FaceKitUnavailableError, type Capabilities } from "./errors.js";
 export { FaceKitUnavailableError, type Capabilities, type Capability } from "./errors.js";
 
@@ -53,13 +54,13 @@ export function hasWebGL(): boolean {
 }
 
 /** Library version. */
-export const VERSION = "0.1.3";
+export const VERSION = "0.1.4";
 
 export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceKit> {
   let assetsBase = options.assetsBase ?? "/face-kit/";
   if (!assetsBase.endsWith("/")) assetsBase += "/";
-  const backend: Backend = options.backend ?? "auto";
-  const numThreads = options.numThreads ?? 1;
+  const backend: Backend = oneOf("backend", options.backend, ["auto", "wasm", "webgpu"] as const, "auto");
+  const numThreads = Math.round(num("numThreads", options.numThreads, 1, 1, 16));
   // Before any model code loads: block MediaPipe's usage logging (see guard.ts).
   installNetworkGuard(options.networkGuard ?? "auto", [new URL(assetsBase, globalThis.location?.href).origin]);
 
@@ -143,12 +144,15 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
   };
 
   async function detectSource(s: Source, o: DetectOptions = {}): Promise<Face[]> {
-    const minFacePx = o.minFacePx ?? 20;
-    const minScore = o.minScore ?? 0.6;
-    const regions = planRegions(s.width, s.height, minFacePx, o.tiles ?? "auto", o.maxTiles ?? 36);
+    const minFacePx = num("minFacePx", o.minFacePx, 20, 4, 100000);
+    const minScore = num("minScore", o.minScore, 0.6, 0, 1);
+    const tiles = bool(o.tiles, true) ? "auto" : false;
+    const maxTiles = Math.round(num("maxTiles", o.maxTiles, 36, 1, 400));
+    const nmsIou = num("nmsIou", o.nmsIou, 0.3, 0, 1);
+    const regions = planRegions(s.width, s.height, minFacePx, tiles, maxTiles);
     const [session, r] = await Promise.all([yunet(), ort()]);
     let faces = await detectYunet(r.ort, session, s, regions, minScore);
-    if (o.blazeface !== false) {
+    if (bool(o.blazeface, true)) {
       const det = await blaze();
       if (det) {
         try {
@@ -159,7 +163,7 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
         }
       }
     }
-    faces = nms(faces, o.nmsIou ?? 0.3);
+    faces = nms(faces, nmsIou);
     const minSide = minFacePx * 0.7;
     return faces.filter((f) => Math.max(f.box.w, f.box.h) >= minSide).sort((a, b) => b.score - a.score);
   }
@@ -188,7 +192,7 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
     landmarks: (img, face) => withSource(img, async (s) => tryLandmarks(await landmarker(), s, face)),
     quality: (img, opts = {}) =>
       withSource(img, async (s) => {
-        const t = { ...DEFAULT_QUALITY, ...opts.thresholds };
+        const t = qualityThresholds(opts.thresholds);
         const faces = await detectSource(s, { minFacePx: 40, tiles: false, ...opts.detect });
         const face = [...faces].sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0];
         // Count only faces that are clearly in the shot: at least 35% of the main face's width.

@@ -1,5 +1,6 @@
 import type { Face, LandmarksResult, QualityChecks, QualityResult, QualityThresholds } from "./types.js";
 import { type Source, grab } from "./image.js";
+import { num } from "./options.js";
 
 export const DEFAULT_QUALITY: QualityThresholds = {
   faceCount: 1,
@@ -13,6 +14,30 @@ export const DEFAULT_QUALITY: QualityThresholds = {
   maxRoll: 15,
   maxBlink: 0.5,
 };
+
+const RANGES: Record<keyof QualityThresholds, [number, number]> = {
+  faceCount: [0, 100],
+  minFacePx: [0, 100000],
+  maxFaceRatio: [0.05, 10],
+  minSharpness: [0, 100000],
+  minBrightness: [0, 255],
+  maxBrightness: [0, 255],
+  maxYaw: [0, 180],
+  maxPitch: [0, 180],
+  maxRoll: [0, 180],
+  maxBlink: [0, 1],
+};
+
+/** Defaults merged with overrides; each override is coerced with Number() and clamped. */
+export function qualityThresholds(over: Partial<Record<keyof QualityThresholds, unknown>> = {}): QualityThresholds {
+  const t = { ...DEFAULT_QUALITY };
+  for (const k of Object.keys(RANGES) as (keyof QualityThresholds)[]) {
+    const [lo, hi] = RANGES[k];
+    t[k] = num(k, over?.[k], DEFAULT_QUALITY[k], lo, hi);
+  }
+  t.faceCount = Math.round(t.faceCount);
+  return t;
+}
 
 export interface FaceStats {
   sharpness: number;

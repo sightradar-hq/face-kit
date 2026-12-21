@@ -1,6 +1,7 @@
 import type { ImageMetadata, StripOptions } from "./types.js";
 import { makeCanvas, ctx2d } from "./image.js";
 import { detectFormat, stripMetadataBytes, webpMetadata } from "./lossless.js";
+import { num, oneOf } from "./options.js";
 
 async function exifr() {
   const m: any = await import("exifr");
@@ -65,6 +66,14 @@ const MIME = { jpeg: "image/jpeg", png: "image/png", webp: "image/webp" } as con
  * the output is sRGB, and JPEG/WebP are re-compressed at `quality`.
  */
 export async function stripMetadata(blob: Blob, opts: StripOptions = {}): Promise<Blob> {
+  const lossless = opts.lossless === undefined || opts.lossless === null ? undefined
+    : typeof opts.lossless === "string" ? !["false", "0", "no", "off", ""].includes(String(opts.lossless).trim().toLowerCase()) : Boolean(opts.lossless);
+  opts = {
+    ...opts,
+    lossless,
+    type: opts.type ? oneOf("type", opts.type, ["image/jpeg", "image/png", "image/webp"] as const, "image/jpeg") : undefined,
+    quality: num("quality", opts.quality, 0.92, 0, 1),
+  };
   if (opts.lossless !== false) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const format = detectFormat(bytes);

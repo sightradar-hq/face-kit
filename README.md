@@ -88,6 +88,7 @@ await kit.landmarks(img, face?);  // => { points: [x, y, z][478], blendshapes, m
 await kit.quality(img);           // => { passed, checks, failed, tips, face }
 await kit.embed(img, face);       // => Float32Array(128), L2-normalised
 kit.similarity(a, b);             // => cosine similarity, -1..1
+isSamePerson(a, b, 0.363);        // => boolean (threshold may be a string)
 kit.DEFAULT_THRESHOLD;            // 0.363 (OpenCV's SFace value)
 kit.backend;                      // "wasm" | "webgpu"
 kit.dispose();
@@ -98,6 +99,10 @@ await stripMetadata(blob);  // => Blob without EXIF, GPS, XMP, IPTC; lossless fo
 ```
 
 `img` can be an `ImageBitmap`, `Blob`/`File`, `ImageData`, `HTMLImageElement`, `HTMLCanvasElement`, `OffscreenCanvas`, `HTMLVideoElement` or `VideoFrame`. Blobs are decoded with their EXIF orientation applied. All coordinates are pixels in the (oriented) original image.
+
+### Option values
+
+Every numeric option (`pad`, `strength`, `blocks`, `minFacePx`, `minScore`, `nmsIou`, `maxTiles`, quality thresholds, `numThreads`, strip `quality`, the `isSamePerson` threshold) also accepts a numeric string such as `"0.25"`, as WordPress localized scripts and HTML attributes pass them. Values are converted with `Number()` and clamped to a sane range (for example `pad` 0–2, `minScore` 0–1). A value that is not a number throws `TypeError: face-kit: option "pad" must be a number, got "abc"`. Boolean options (`tiles`, `blazeface`, `lossless`) accept `"false"`, `"0"`, `"no"` and `"off"` as false.
 
 ### `detect(img, options)`
 

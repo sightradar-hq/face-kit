@@ -9,6 +9,7 @@
  * The report has the same shape as face-capture's own engine (checks, tips, measurements).
  */
 import type { DetectOptions, QualityResult, QualityThresholds } from "./types.js";
+import { num } from "./options.js";
 
 /** Same fields as face-capture's Thresholds. */
 export interface CaptureThresholds {
@@ -164,7 +165,16 @@ function finish(m: Omit<CaptureReport, "passed" | "checks" | "tips">, checks: Ca
 
 /** Wrap a FaceKit or FaceKitWorker as a <face-capture> quality engine. */
 export function createQualityEngine(kit: HasQuality, thresholds: Partial<CaptureThresholds> = {}): CaptureEngine {
-  let t: CaptureThresholds = { ...CAPTURE_DEFAULTS, ...thresholds };
+  const RANGE: Record<keyof CaptureThresholds, [number, number]> = {
+    minFacePx: [0, 100000], maxFaceRatio: [0.05, 10], minSharpness: [0, 100000], minBrightness: [0, 255],
+    maxBrightness: [0, 255], maxClipped: [0, 1], maxYaw: [0, 180], maxPitch: [0, 180], maxRoll: [0, 180], maxEyeBlink: [0, 1],
+  };
+  const merge = (base: CaptureThresholds, over: Partial<Record<keyof CaptureThresholds, unknown>>): CaptureThresholds => {
+    const next = { ...base };
+    for (const k of Object.keys(RANGE) as (keyof CaptureThresholds)[]) next[k] = num(k, over?.[k], base[k], RANGE[k][0], RANGE[k][1]);
+    return next;
+  };
+  let t: CaptureThresholds = merge(CAPTURE_DEFAULTS, thresholds);
   let busy = false;
   const run = async (img: any) => {
     // Elements cannot be posted to a worker: turn them into an ImageBitmap first.
@@ -180,9 +190,7 @@ export function createQualityEngine(kit: HasQuality, thresholds: Partial<Capture
   return {
     get thresholds() { return t; },
     setThresholds(over) {
-      const next = { ...t };
-      for (const [k, v] of Object.entries(over)) if (typeof v === "number" && Number.isFinite(v)) (next as any)[k] = v;
-      t = next;
+      t = merge(t, over);
     },
     async checkImage(input) {
       return run(input);

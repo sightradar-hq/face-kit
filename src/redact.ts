@@ -1,5 +1,6 @@
 import type { Box, Face, RedactOptions } from "./types.js";
 import { makeCanvas, ctx2d, type Canvas2D, type AnyCanvas } from "./image.js";
+import { num, oneOf } from "./options.js";
 
 function padded(b: Box, pad: number, W: number, H: number): Box {
   const x = Math.max(0, Math.floor(b.x - b.w * pad));
@@ -31,13 +32,16 @@ function canFilter(g: Canvas2D): boolean {
 export function redact(target: AnyCanvas | Canvas2D, faces: (Face | Box)[], opts: RedactOptions = {}): void {
   const g: Canvas2D = "getContext" in target ? ctx2d(target as AnyCanvas, false) : (target as Canvas2D);
   const W = g.canvas.width, H = g.canvas.height;
-  const style = opts.style ?? "blur";
-  const pad = opts.pad ?? 0.2;
+  const style = oneOf("style", opts.style, ["blur", "pixelate", "box"] as const, "blur");
+  const shape = oneOf("shape", opts.shape, ["rect", "ellipse"] as const, "rect");
+  const pad = num("pad", opts.pad, 0.2, 0, 2);
+  const strength = num("strength", opts.strength, 0.25, 0.01, 2);
+  const blocksOpt = num("blocks", opts.blocks, 8, 2, 256);
   for (const f of faces) {
     const b = padded("box" in f ? f.box : f, pad, W, H);
     if (b.w < 1 || b.h < 1) continue;
     g.save();
-    if (opts.shape === "ellipse") {
+    if (shape === "ellipse") {
       g.beginPath();
       g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
       g.clip();
@@ -46,7 +50,7 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | Box)[], opts
       g.fillStyle = opts.color ?? "#000";
       g.fillRect(b.x, b.y, b.w, b.h);
     } else if (style === "pixelate") {
-      const blocks = Math.max(2, Math.round(opts.blocks ?? 8));
+      const blocks = Math.round(blocksOpt);
       const bw = blocks, bh = Math.max(2, Math.round((blocks * b.h) / b.w));
       const small = makeCanvas(bw, bh);
       const sg = ctx2d(small, false);
@@ -56,7 +60,7 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | Box)[], opts
       g.imageSmoothingEnabled = false;
       g.drawImage(small as CanvasImageSource, 0, 0, bw, bh, b.x, b.y, b.w, b.h);
     } else {
-      const radius = Math.max(4, Math.min(b.w, b.h) * (opts.strength ?? 0.25));
+      const radius = Math.max(4, Math.min(b.w, b.h) * strength);
       // Copy the region with a margin so the blur does not pull in transparent pixels.
       const m = Math.ceil(radius * 2);
       const sx = Math.max(0, b.x - m), sy = Math.max(0, b.y - m);

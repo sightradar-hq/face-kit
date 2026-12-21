@@ -1,5 +1,6 @@
 import type { Face } from "./types.js";
 import { type Source, makeCanvas, ctx2d } from "./image.js";
+import { num } from "./options.js";
 
 type Session = import("onnxruntime-web").InferenceSession;
 type Ort = typeof import("onnxruntime-web");
@@ -81,6 +82,7 @@ export async function runSFace(ort: Ort, session: Session, aligned: ImageData): 
 
 /** Cosine similarity of two embeddings, -1..1. */
 export function similarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  if (!a || !b || typeof a.length !== "number" || typeof b.length !== "number") throw new TypeError("face-kit: similarity needs two embeddings");
   if (a.length !== b.length) throw new Error("face-kit: embeddings have different lengths");
   let dot = 0, na = 0, nb = 0;
   for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
@@ -89,3 +91,8 @@ export function similarity(a: ArrayLike<number>, b: ArrayLike<number>): number {
 
 /** OpenCV's published cosine threshold for SFace (same person at or above). */
 export const DEFAULT_THRESHOLD = 0.363;
+
+/** True when similarity(a, b) reaches the threshold. The threshold may be a string; it is coerced and clamped to -1..1. */
+export function isSamePerson(a: ArrayLike<number>, b: ArrayLike<number>, threshold: unknown = DEFAULT_THRESHOLD): boolean {
+  return similarity(a, b) >= num("threshold", threshold, DEFAULT_THRESHOLD, -1, 1);
+}
