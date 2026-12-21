@@ -79,7 +79,8 @@ export interface LandmarksResult {
 export interface QualityThresholds {
   faceCount: number; // exact number of faces wanted, default 1
   minFacePx: number; // default 120
-  minSharpness: number; // Laplacian variance on a 128 px face crop, default 40
+  maxFaceRatio: number; // largest share of the frame width or height the face box may take (too close), default 0.85
+  minSharpness: number; // Laplacian variance on a 128 px face crop normalised to a fixed contrast, default 40
   minBrightness: number; // mean luma 0..255, default 70
   maxBrightness: number; // default 210
   maxYaw: number; // degrees, default 20
@@ -92,6 +93,8 @@ export interface QualityChecks {
   /** Faces clearly in the shot (at least 35% of the main face's width); background faces are ignored. */
   faceCount: number;
   faceSizePx: number;
+  /** False when the face is cut off by an image edge or fills more than maxFaceRatio of the frame. */
+  inFrame: boolean;
   sharpness: number;
   brightness: number;
   yaw: number;
@@ -111,6 +114,19 @@ export interface QualityResult {
   tips: string[];
   /** The face the checks were run on (the largest one). */
   face?: Face;
+  /** Faces that count for faceCount. */
+  faces: Face[];
+  /** Image size the checks ran on. */
+  width: number;
+  height: number;
+  /** Share of face pixels blown out (>= 250) or crushed (<= 8). */
+  clippedHigh: number;
+  clippedLow: number;
+  /** Blink blendshape scores, 0 open .. 1 closed (the subject's left and right eye). */
+  eyeBlinkLeft: number;
+  eyeBlinkRight: number;
+  /** "cut" when an image edge cuts the face, "close" when it fills too much of the frame. */
+  frame: "ok" | "cut" | "close";
 }
 
 export interface RedactOptions {

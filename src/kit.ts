@@ -33,7 +33,7 @@ export interface FaceKit {
 }
 
 /** Library version. */
-export const VERSION = "0.1.0";
+export const VERSION = "0.1.1";
 
 export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceKit> {
   let assetsBase = options.assetsBase ?? "/face-kit/";
@@ -116,7 +116,7 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
         const inFrame = face ? faces.filter((f) => f.box.w >= face.box.w * 0.35) : faces;
         const stats = face ? faceStats(s, face) : undefined;
         const lm = face ? runLandmarks(await landmarker(), s, face) : null;
-        return scoreQuality(inFrame, face, stats, lm, t);
+        return scoreQuality(inFrame, face, stats, lm, t, { width: s.width, height: s.height });
       }),
     embed: (img, face) =>
       withSource(img, async (s) => {

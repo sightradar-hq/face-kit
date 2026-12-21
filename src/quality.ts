@@ -4,6 +4,7 @@ import { type Source, grab } from "./image.js";
 export const DEFAULT_QUALITY: QualityThresholds = {
   faceCount: 1,
   minFacePx: 120,
+  maxFaceRatio: 0.85,
   minSharpness: 40,
   minBrightness: 70,
   maxBrightness: 210,
@@ -13,23 +14,20 @@ export const DEFAULT_QUALITY: QualityThresholds = {
   maxBlink: 0.5,
 };
 
-/** Mean luma (0..255) and Laplacian variance of the face, measured on a 128 px wide crop. */
-export function faceStats(s: Source, face: Face): { sharpness: number; brightness: number } {
-  const { x, y, w, h } = face.box;
-  const W = 128;
-  const H = Math.max(8, Math.round((128 * h) / Math.max(1, w)));
-  const px = grab(s, x, y, w, h, W, H).data;
-  const g = new Float32Array(W * H);
-  let sum = 0;
-  for (let i = 0, j = 0; i < W * H; i++, j += 4) {
-    const v = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
-    g[i] = v;
-    sum += v;
-  }
+export interface FaceStats {
+  sharpness: number;
+  brightness: number;
+  /** Share of face pixels at or above 250. */
+  clippedHigh: number;
+  /** Share of face pixels at or below 8. */
+  clippedLow: number;
+}
+
+function laplacianVariance(g: Float32Array, W: number, H: number): number {
   let n = 0, m = 0, m2 = 0;
-  for (let yy = 1; yy < H - 1; yy++) {
-    for (let xx = 1; xx < W - 1; xx++) {
-      const i = yy * W + xx;
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
       const l = g[i - 1] + g[i + 1] + g[i - W] + g[i + W] - 4 * g[i];
       n++;
       m += l;
@@ -37,13 +35,45 @@ export function faceStats(s: Source, face: Face): { sharpness: number; brightnes
     }
   }
   const mean = m / Math.max(1, n);
-  return { brightness: sum / (W * H), sharpness: m2 / Math.max(1, n) - mean * mean };
+  return m2 / Math.max(1, n) - mean * mean;
+}
+
+/**
+ * Light and sharpness of the face, measured on a 128 px wide crop.
+ * Sharpness is the Laplacian variance after the crop is normalised to a fixed contrast
+ * (standard deviation 40), so a dark but sharp face fails only the light check.
+ */
+export function faceStats(s: Source, face: Face): FaceStats {
+  const { x, y, w, h } = face.box;
+  const W = 128;
+  const H = Math.max(8, Math.round((128 * h) / Math.max(1, w)));
+  const px = grab(s, x, y, w, h, W, H).data;
+  const n = W * H;
+  const g = new Float32Array(n);
+  let sum = 0, hi = 0, lo = 0;
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const v = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
+    g[i] = v;
+    sum += v;
+    if (v >= 250) hi++;
+    else if (v <= 8) lo++;
+  }
+  const mean = sum / n;
+  let v2 = 0;
+  for (let i = 0; i < n; i++) v2 += (g[i] - mean) ** 2;
+  const std = Math.sqrt(v2 / n);
+  // Below a std of 8 there is too little detail to normalise without amplifying noise.
+  const k = 40 / Math.max(std, 8);
+  for (let i = 0; i < n; i++) g[i] = (g[i] - mean) * k;
+  return { brightness: mean, sharpness: laplacianVariance(g, W, H), clippedHigh: hi / n, clippedLow: lo / n };
 }
 
 const TIPS: Record<string, string> = {
   faceCount0: "No face found. Face the camera in good light.",
   faceCountN: "More than one face is in the photo. Make sure only you are in the frame.",
   faceSizePx: "Your face is too small. Move closer to the camera.",
+  tooClose: "Too close. Move back a little so your whole head fits.",
+  cutOff: "Part of your face is cut off. Centre your face in the frame.",
   sharpness: "The photo is blurry. Hold still and clean the lens.",
   brightnessLow: "Too dark. Face a window or a light.",
   brightnessHigh: "Too bright. Move out of direct light.",
@@ -53,24 +83,36 @@ const TIPS: Record<string, string> = {
   eyesOpen: "Keep your eyes open.",
 };
 
+/** Whether the face box is cut by an image edge or fills too much of the frame. */
+export function frameCheck(face: Face, width: number, height: number, maxFaceRatio: number): "ok" | "cut" | "close" {
+  const b = face.box;
+  if (b.h > maxFaceRatio * height || b.w > maxFaceRatio * width) return "close";
+  const margin = Math.max(2, 0.01 * Math.min(width, height));
+  if (b.x < margin || b.y < margin || b.x + b.w > width - margin || b.y + b.h > height - margin) return "cut";
+  return "ok";
+}
+
 export function scoreQuality(
   faces: Face[],
   face: Face | undefined,
-  stats: { sharpness: number; brightness: number } | undefined,
+  stats: FaceStats | undefined,
   lm: LandmarksResult | null,
   t: QualityThresholds,
+  size: { width: number; height: number },
 ): QualityResult {
+  const frame = face ? frameCheck(face, size.width, size.height, t.maxFaceRatio) : "ok";
+  const blinkL = lm?.blendshapes?.eyeBlinkLeft ?? 0;
+  const blinkR = lm?.blendshapes?.eyeBlinkRight ?? 0;
   const checks: QualityChecks = {
     faceCount: faces.length,
     faceSizePx: face ? Math.round(Math.min(face.box.w, face.box.h)) : 0,
+    inFrame: !!face && frame === "ok",
     sharpness: stats ? Math.round(stats.sharpness * 10) / 10 : 0,
     brightness: stats ? Math.round(stats.brightness) : 0,
     yaw: lm ? Math.round(lm.pose.yaw * 10) / 10 : NaN,
     pitch: lm ? Math.round(lm.pose.pitch * 10) / 10 : NaN,
     roll: lm ? Math.round(lm.pose.roll * 10) / 10 : NaN,
-    eyesOpen: lm?.blendshapes
-      ? Math.max(lm.blendshapes.eyeBlinkLeft ?? 0, lm.blendshapes.eyeBlinkRight ?? 0) < t.maxBlink
-      : false,
+    eyesOpen: lm?.blendshapes ? Math.max(blinkL, blinkR) < t.maxBlink : false,
   };
   const failed: (keyof QualityChecks)[] = [];
   const tips: string[] = [];
@@ -79,9 +121,10 @@ export function scoreQuality(
   else if (faces.length !== t.faceCount) fail("faceCount", TIPS.faceCountN);
   if (face) {
     if (checks.faceSizePx < t.minFacePx) fail("faceSizePx", TIPS.faceSizePx);
-    if (checks.sharpness < t.minSharpness) fail("sharpness", TIPS.sharpness);
+    if (frame !== "ok") fail("inFrame", frame === "close" ? TIPS.tooClose : TIPS.cutOff);
     if (checks.brightness < t.minBrightness) fail("brightness", TIPS.brightnessLow);
     else if (checks.brightness > t.maxBrightness) fail("brightness", TIPS.brightnessHigh);
+    if (checks.sharpness < t.minSharpness) fail("sharpness", TIPS.sharpness);
     if (!lm) {
       fail("yaw", TIPS.yaw);
     } else {
@@ -91,5 +134,19 @@ export function scoreQuality(
       if (!checks.eyesOpen) fail("eyesOpen", TIPS.eyesOpen);
     }
   }
-  return { passed: failed.length === 0, checks, failed, tips, face };
+  return {
+    passed: failed.length === 0,
+    checks,
+    failed,
+    tips,
+    face,
+    faces,
+    width: size.width,
+    height: size.height,
+    clippedHigh: stats?.clippedHigh ?? 0,
+    clippedLow: stats?.clippedLow ?? 0,
+    eyeBlinkLeft: blinkL,
+    eyeBlinkRight: blinkR,
+    frame,
+  };
 }

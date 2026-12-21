@@ -95,6 +95,8 @@ test("quality checks pass a good selfie and fail bad ones", async ({ page }) => 
       good: a,
       blurry: variant((g) => { g.filter = "blur(6px)"; g.drawImage(a, 0, 0); }),
       dark: variant((g) => { g.filter = "brightness(0.3)"; g.drawImage(a, 0, 0); }),
+      cutOff: variant((g) => { g.fillStyle = "#777"; g.fillRect(0, 0, 800, 800); g.drawImage(a, -260, 0); }),
+      tooClose: variant((g) => { g.drawImage(a, 200, 120, 360, 480, 0, 0, 800, 800); }),
       tilted: variant((g) => { g.translate(400, 400); g.rotate(Math.PI / 6); g.drawImage(a, -400, -400); }),
       small: variant((g) => { g.fillStyle = "#777"; g.fillRect(0, 0, 800, 800); g.drawImage(a, 340, 340, 120, 120); }),
       group: await H.load("/test/fixtures/group.webp"),
@@ -114,6 +116,10 @@ test("quality checks pass a good selfie and fail bad ones", async ({ page }) => 
   expect(q.good.passed).toBe(true);
   expect(q.blurry.failed).toContain("sharpness");
   expect(q.dark.failed).toContain("brightness");
+  expect(q.dark.failed, "a dark but sharp face fails only the light check").not.toContain("sharpness");
+  expect(q.cutOff.failed).toContain("inFrame");
+  expect(q.tooClose.failed).toContain("inFrame");
+  expect(q.good.checks.inFrame).toBe(true);
   expect(q.tilted.failed).toContain("roll");
   expect(q.small.failed).toContain("faceSizePx");
   expect(q.group.failed).toContain("faceCount");
@@ -215,4 +221,28 @@ test("network guard blocks MediaPipe usage logging", async ({ page }) => {
   console.log(JSON.stringify(r));
   expect(r.direct).toContain("blocked");
   expect(bad).toEqual([]);
+});
+
+test("quality engine adapter for <face-capture>", async ({ page }) => {
+  await open(page, ["quality"]);
+  const r = await page.evaluate(async () => {
+    const { kit, H, FK } = window as any;
+    const engine = FK.createQualityEngine(kit);
+    const good = await engine.checkImage(await H.load("/test/fixtures/face-a.webp"));
+    const group = await engine.checkImage(await H.load("/test/fixtures/group.webp"));
+    engine.setThresholds({ minFacePx: 2000 });
+    const strict = await engine.checkImage(await H.load("/test/fixtures/face-a.webp"));
+    return {
+      good: { passed: good.passed, ids: good.checks.map((c: any) => c.id), face: !!good.face, w: good.width },
+      group: { passed: group.passed, failed: group.checks.filter((c: any) => !c.passed).map((c: any) => c.id), faceCount: group.faceCount },
+      strict: strict.checks.find((c: any) => c.id === "faceSize"),
+      methods: ["checkImage", "checkVideoFrame", "setThresholds", "dispose"].every((m) => typeof engine[m] === "function"),
+    };
+  });
+  console.log(JSON.stringify(r));
+  expect(r.methods).toBe(true);
+  expect(r.good.passed).toBe(true);
+  expect(r.good.ids).toEqual(["singleFace", "faceSize", "inFrame", "brightness", "sharpness", "pose", "eyesOpen"]);
+  expect(r.group.failed).toContain("singleFace");
+  expect(r.strict.passed).toBe(false);
 });

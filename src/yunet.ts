@@ -70,8 +70,9 @@ export function planRegions(W: number, H: number, minFacePx: number, tiles: "aut
   const full = Math.min(1, YUNET_SIZE / Math.max(W, H));
   const regions: Region[] = [{ sx: 0, sy: 0, sw: W, sh: H, scale: full, edges: { l: true, t: true, r: true, b: true } }];
   if (tiles !== "auto") return regions;
-  // YuNet finds faces down to ~10 px of model input. Pick the scale that makes minFacePx ~12 px.
-  let scale = Math.min(1, 12 / Math.max(4, minFacePx));
+  // YuNet finds faces down to ~10 px of model input. Pick the scale that makes minFacePx ~12 px
+  // (up to 2x upscaling for small photos with tiny faces).
+  let scale = Math.min(2, 12 / Math.max(4, minFacePx));
   if (scale <= full * 1.25) return regions; // the whole-image pass already sees faces that small
   const overlap = 0.25;
   for (;;) {

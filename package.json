@@ -1,6 +1,6 @@
 {
   "name": "sightradar-face-kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "On-device face detection, landmarks, blur, quality checks, embeddings and photo metadata stripping for the browser. Runs in a Web Worker on WASM or WebGPU. Licence-clean models, self-hosted assets, MIT.",
   "keywords": [
     "face detection",
@@ -32,7 +32,6 @@
   "author": "SightRadar team <support@sightradar.com> (https://sightradar.com)",
   "type": "module",
   "sideEffects": [
-    "./dist/capture.js",
     "./dist/standalone/*"
   ],
   "main": "./dist/index.js",
@@ -53,7 +52,11 @@
     },
     "./standalone/*": "./dist/standalone/*",
     "./models/*": "./models/*",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./engine": {
+      "types": "./dist/types/engine-adapter.d.ts",
+      "import": "./dist/engine.js"
+    }
   },
   "bin": {
     "face-kit-assets": "bin/face-kit-assets.mjs"

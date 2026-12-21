@@ -1,6 +1,6 @@
 # Benchmarks
 
-Measured on 22 December 2026 with face-kit 0.1.0, in headless Chromium 154.0.8037.57 on a 4-vCPU x86-64 Linux server with no GPU. ONNX Runtime Web ran on the WASM backend, single-threaded (no cross-origin isolation), and MediaPipe on its CPU (XNNPACK) path. A laptop or phone will differ; run the suite yourself with `npx playwright test bench --project=wasm`.
+Measured on 22 December 2026 with face-kit 0.1.0 and 0.1.1, in headless Chromium 154.0.8037.57 on a 4-vCPU x86-64 Linux server with no GPU. ONNX Runtime Web ran on the WASM backend, single-threaded (no cross-origin isolation), and MediaPipe on its CPU (XNNPACK) path. A laptop or phone will differ; run the suite yourself with `npx playwright test bench --project=wasm`.
 
 All test images are synthetic: the faces are generated (no real people), and "group photos" are built by pasting those faces onto busy backgrounds at known sizes, so the true face boxes are known exactly. We do not publish numbers on public research face sets.
 
@@ -27,6 +27,27 @@ What this shows:
 - With the defaults, every face of 24 px or more was found. Lower `minFacePx` to 12 to reach 16 px faces at about 1.6x the time.
 - On these synthetic photos BlazeFace full-range added no faces that YuNet tiles missed; it stays on by default as a second opinion, and `blazeface: false` saves about 15% of the time if you do not need it.
 - Synthetic photos are easier than real ones (no motion blur, masks, profile views or crowd occlusion). Expect lower recall on real event photos, and keep manual review in privacy tools.
+
+## Detection recall on real photos
+
+400 photos drawn at random from a public face-detection validation set (crowds, meetings, sports, parades; most about 1024 px wide), 4,327 labelled faces. Not shipped, and only used on test servers. A face counts as found at IoU ≥ 0.4. "Unmatched boxes" are detections that overlap no labelled face; some of them are real but unlabelled faces.
+
+| Face width (px) | `minFacePx: 10` (tiles, 1.2x upscale) | `minFacePx: 20` | one pass (`tiles: false`) |
+|---|---|---|---|
+| under 10 | 51.5% | 1.5% | 1.7% |
+| 10–15 | 74.0% | 27.2% | 27.6% |
+| 16–23 | 77.5% | 57.1% | 55.4% |
+| 24–31 | 86.9% | 76.9% | 76.5% |
+| 32–63 | 92.6% | 86.9% | 86.5% |
+| 64–127 | 93.6% | 91.2% | 90.5% |
+| 128 and up | 94.3% | 91.8% | 91.1% |
+| **Faces ≥ 16 px** | **87.3%** | 77.2% | 76.4% |
+| **Faces ≥ 32 px** | **93.1%** | 88.7% | 88.2% |
+| All faces | 75.5% | 46.4% | 46.1% |
+| Unmatched boxes | 522 of 3,784 | 209 of 2,215 | 204 of 2,199 |
+| Time per photo | 287 ms | 59 ms | 46 ms |
+
+For photos around 1 MP, `minFacePx: 20` is close to a single pass because the photo already fits YuNet's 640 px input. Set `minFacePx` to the smallest face you need to find: 10 on crowd photos of this size gives the best recall at about 5x the time.
 
 ## Speed
 

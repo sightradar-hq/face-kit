@@ -121,26 +121,27 @@ Checks one selfie and returns plain tips ("Move closer to the camera."). Default
 |---|---|---|
 | `faceCount` | exactly 1 | faces at least 35% of the main face's width (background faces are ignored) |
 | `faceSizePx` | ≥ 120 | shorter side of the face box |
-| `sharpness` | ≥ 40 | Laplacian variance of the face resized to 128 px wide |
+| `inFrame` | not cut, ≤ 85% of frame | fails when an image edge cuts the face box or the face fills more than `maxFaceRatio` of the frame |
+| `sharpness` | ≥ 40 | Laplacian variance of the face resized to 128 px wide and normalised to a fixed contrast (a dark but sharp face fails only `brightness`) |
 | `brightness` | 70–210 | mean luma of the face, 0–255 |
 | `yaw`, `pitch`, `roll` | ≤ 20°, 20°, 15° | from FaceLandmarker's transformation matrix |
 | `eyesOpen` | blink < 0.5 | `eyeBlinkLeft` / `eyeBlinkRight` blendshapes |
 
 Override any of them: `kit.quality(img, { thresholds: { minFacePx: 200, maxYaw: 10 } })`.
 
-### `<face-capture>`
+### Camera selfie capture
 
-A minimal camera element that only lets the user take the photo when `quality` passes.
+The `<face-capture>` element lives in its own package, [sightradar-face-capture](https://github.com/sightradar-hq/face-capture) (MIT): a guided camera that only takes the photo when quality checks pass. It has its own engine and can also run on face-kit's:
 
-```html
-<script type="module" src="/face-kit/face-capture.js"></script>
-<face-capture assets-base="/face-kit/" auto-capture></face-capture>
-<script>
-  document.querySelector("face-capture").addEventListener("capture", (e) => upload(e.detail.blob));
-</script>
+```ts
+import { createFaceKitWorker } from "sightradar-face-kit/client";
+import { createQualityEngine } from "sightradar-face-kit/engine";
+
+const el = document.querySelector("face-capture");
+el.engine = createQualityEngine(await createFaceKitWorker({ features: ["quality"] }));
 ```
 
-Attributes: `assets-base`, `auto-capture` (takes the photo after 3 passing checks in a row), `interval` (ms, default 400), `facing` (`user` or `environment`). Events: `capture` `{ blob, quality }`, `quality` `{ quality }`, `error`. Set `el.thresholds = { ... }` to change the checks. Import from `sightradar-face-kit/capture` when you use a bundler.
+`createQualityEngine(kit, thresholds?)` returns an object with `checkImage`, `checkVideoFrame`, `thresholds`, `setThresholds` and `dispose`, and reports in face-capture's format (checks `singleFace`, `faceSize`, `inFrame`, `brightness`, `sharpness`, `pose`, `eyesOpen`, each with a value, a tip and a short tip). face-kit 0.1.0 shipped its own `<face-capture>` tag; from 0.1.1 it does not, so the two packages never register the same tag.
 
 ## Assets
 
@@ -152,7 +153,6 @@ Attributes: `assets-base`, `auto-capture` (takes the photo after 3 passing check
 <dir>/models/             yunet 0.2 MB, blazeface 1 MB, face_landmarker 3.6 MB, sface 9.4 MB (skip with --no-embed)
 <dir>/face-kit.js         self-contained ES module build
 <dir>/face-kit.worker.js  ready-made worker for createFaceKitWorker
-<dir>/face-capture.js     the <face-capture> element
 <dir>/LICENSES/, MODELS.md
 ```
 
@@ -182,12 +182,12 @@ Measured in headless Chromium on a 4-vCPU Linux server, no GPU. Full numbers and
 | `redact` 20 faces | 84 ms |
 | `stripMetadata` | 76 ms |
 
-On synthetic 12 MP group photos, the default settings found every face 24 px wide or larger (and 92% of all faces down to 12 px with `minFacePx: 12`); a single downscaled pass missed every face under about 48 px. 200 photos in a row ran with flat memory.
+On synthetic 12 MP group photos, the default settings found every face 24 px wide or larger (and 92% of all faces down to 12 px with `minFacePx: 12`); a single downscaled pass missed every face under about 48 px. 200 photos in a row ran with flat memory. On 400 real crowd photos (about 1 MP) with `minFacePx: 10`, it found 93% of faces 32 px or wider and 87% of faces 16 px or wider, at 287 ms per photo.
 
 ## Honest limits
 
 - **Not identity verification.** SFace is a small model (128-d). It is good for "find the same person in my own photos" with a few hundred faces. It is much weaker than server-side models on profile views, blur, small faces and very large galleries. Do not use it to grant access to anything.
-- **No liveness or anti-spoofing.** `<face-capture>` checks photo quality, not whether a real person is in front of the camera.
+- **No liveness or anti-spoofing.** `kit.quality` checks photo quality, not whether a real person is in front of the camera.
 - **Recall is not 100%.** Tiny (under ~12 px), heavily blurred, masked and side-on faces are missed. For privacy blurring, add manual review.
 - **Landmarks are geometry, not identity.** Pose angles are estimates; treat them as "roughly facing the camera" checks.
 - **Metadata stripping re-encodes the image.** The colour profile is not carried over (the output is sRGB) and JPEG/WebP are re-compressed (quality 0.92 by default). HEIC input is only decoded where the browser supports it (Safari).

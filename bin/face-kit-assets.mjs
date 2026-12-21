@@ -39,7 +39,6 @@ if (!flag("--no-embed")) add(join(here, "models", "sface_2021dec_int8.onnx"), "m
 
 add(join(here, "dist", "standalone", "face-kit.worker.js"), "face-kit.worker.js");
 add(join(here, "dist", "standalone", "face-kit.js"), "face-kit.js");
-add(join(here, "dist", "standalone", "face-capture.js"), "face-capture.js");
 add(join(here, "LICENSES"), "LICENSES");
 add(join(here, "MODELS.md"), "MODELS.md");
 
