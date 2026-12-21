@@ -1,0 +1,91 @@
+{
+  "name": "sightradar-face-kit",
+  "version": "0.1.0",
+  "description": "On-device face detection, landmarks, blur, quality checks, embeddings and photo metadata stripping for the browser. Runs in a Web Worker on WASM or WebGPU. Licence-clean models, self-hosted assets, MIT.",
+  "keywords": [
+    "face detection",
+    "face-api.js alternative",
+    "face blur",
+    "face landmarks",
+    "mediapipe",
+    "yunet",
+    "sface",
+    "onnxruntime-web",
+    "webgpu",
+    "wasm",
+    "web worker",
+    "exif",
+    "strip metadata",
+    "privacy",
+    "on-device",
+    "selfie quality"
+  ],
+  "homepage": "https://github.com/sightradar-hq/face-kit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sightradar-hq/face-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sightradar-hq/face-kit/issues"
+  },
+  "license": "MIT",
+  "author": "SightRadar team <support@sightradar.com> (https://sightradar.com)",
+  "type": "module",
+  "sideEffects": [
+    "./dist/capture.js",
+    "./dist/standalone/*"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/types/client.d.ts",
+      "import": "./dist/client.js"
+    },
+    "./capture": {
+      "types": "./dist/types/capture.d.ts",
+      "import": "./dist/capture.js"
+    },
+    "./standalone/*": "./dist/standalone/*",
+    "./models/*": "./models/*",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "face-kit-assets": "bin/face-kit-assets.mjs"
+  },
+  "files": [
+    "LICENSE",
+    "dist",
+    "bin",
+    "models",
+    "LICENSES",
+    "MODELS.md",
+    "README.md",
+    "BENCHMARKS.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "assets:demo": "node bin/face-kit-assets.mjs examples/face-kit",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "~1.5.0",
+    "exifr": "^7.1.3",
+    "onnxruntime-web": "~1.31.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "esbuild": "^0.28.2",
+    "piexifjs": "^1.0.6",
+    "typescript": "^7.1.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,209 @@
+# face-kit
+
+**On-device face detection, landmarks, blur, selfie quality checks, face embeddings and photo metadata stripping for the browser.** Runs in a Web Worker on WASM or WebGPU. Models are licence-checked and self-hosted. MIT.
+
+```sh
+npm install sightradar-face-kit
+npx face-kit-assets public/face-kit   # copies WASM + models into your public folder
+```
+
+face-kit is a maintained alternative to [face-api.js](https://github.com/justadudewhohacks/face-api.js) (last release 2020, built on TensorFlow.js 1.x). It covers the same everyday jobs (find faces, get landmarks, blur them, compare two faces) with current runtimes ([ONNX Runtime Web](https://onnxruntime.ai/) and [MediaPipe Tasks](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)), and every model it ships has a permissive licence you can check in [MODELS.md](MODELS.md).
+
+- **Photos stay on the device.** Nothing is uploaded. All files load from your own origin, never a third-party CDN. A built-in network guard also blocks MediaPipe's usage logging to Google (see [Network guard](#network-guard)). Open DevTools → Network while it runs: no upload.
+- **Finds small faces in group photos.** YuNet runs on overlapping tiles of large photos, BlazeFace full-range runs on the whole photo, and the boxes are merged with NMS.
+- **One small API** for detection, 478-point landmarks, head pose, blendshapes, selfie quality, 128-d embeddings, blur/pixelate, and EXIF/GPS/XMP removal.
+- **Works in a Web Worker** (module or classic), on the main thread, and in extension offscreen documents.
+
+| Job | face-kit | face-api.js |
+|---|---|---|
+| Face detection | YuNet (tiled) + BlazeFace full-range, merged | SSD MobileNet v1 / Tiny Face Detector |
+| Landmarks | 478 points + iris + 52 blendshapes + pose matrix (MediaPipe FaceLandmarker) | 68 points |
+| Face embedding | SFace, 128-d, int8 (OpenCV Zoo) | 128-d ResNet-34 |
+| Blur / pixelate faces | `redact()` | not included |
+| Selfie quality (size, sharpness, light, pose, eyes open) | `kit.quality()` | not included |
+| Strip EXIF / GPS / XMP | `stripMetadata()` | not included |
+| Runtime | ONNX Runtime Web 1.31 (WASM, WebGPU) + MediaPipe Tasks 1.5 | TensorFlow.js 1.7 |
+| Maintained | yes | last release March 2020 |
+| Age, gender, expression | no | yes |
+
+## Quick start
+
+### In a Web Worker (recommended)
+
+```ts
+// main.ts
+import { createFaceKitWorker } from "sightradar-face-kit/client";
+
+const kit = await createFaceKitWorker({ assetsBase: "/face-kit/", features: ["detect"] });
+const faces = await kit.detect(fileFromInput);          // File or Blob, ImageBitmap, ImageData
+// faces = [{ box: { x, y, w, h }, score, keypoints: [[x, y] x 5], source }]
+```
+
+`createFaceKitWorker` starts `/face-kit/face-kit.worker.js` (copied by `face-kit-assets`) as a module worker and gives you the same methods as promises. ImageBitmaps you pass are transferred to the worker.
+
+### Your own worker
+
+```ts
+// face.worker.ts
+import { createFaceKit } from "sightradar-face-kit";
+
+const kit = await createFaceKit({
+  assetsBase: "/face-kit/",
+  features: ["detect", "landmarks"],   // loaded now; others load on first use
+  backend: "auto",                     // "wasm" | "webgpu" ("auto" = WASM for now)
+});
+
+self.onmessage = async (e) => {
+  const faces = await kit.detect(e.data, { minFacePx: 20, tiles: "auto" });
+  self.postMessage(faces);
+};
+```
+
+### Plain HTML, no bundler
+
+```html
+<script type="module">
+  import { createFaceKit, redact } from "/face-kit/face-kit.js"; // copied by face-kit-assets
+  const kit = await createFaceKit({ assetsBase: "/face-kit/" });
+  const img = document.querySelector("img");
+  const faces = await kit.detect(img);
+  const canvas = document.querySelector("canvas");
+  canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+  canvas.getContext("2d").drawImage(img, 0, 0);
+  redact(canvas, faces, { style: "blur", pad: 0.2 });
+</script>
+```
+
+See [examples/index.html](examples/index.html) for a full demo: detect, blur, landmarks, quality, compare and metadata strip.
+
+## API
+
+```ts
+import { createFaceKit, redact, readMetadata, stripMetadata } from "sightradar-face-kit";
+
+const kit = await createFaceKit({ assetsBase: "/face-kit/", features: ["detect", "landmarks", "embed"], backend: "auto" });
+
+await kit.detect(img, { minFacePx: 20, tiles: "auto", minScore: 0.6 });  // => Face[]
+await kit.landmarks(img, face?);  // => { points: [x, y, z][478], blendshapes, matrix, pose: { yaw, pitch, roll } } | null
+await kit.quality(img);           // => { passed, checks, failed, tips, face }
+await kit.embed(img, face);       // => Float32Array(128), L2-normalised
+kit.similarity(a, b);             // => cosine similarity, -1..1
+kit.DEFAULT_THRESHOLD;            // 0.363 (OpenCV's SFace value)
+kit.backend;                      // "wasm" | "webgpu"
+kit.dispose();
+
+redact(canvas, faces, { style: "blur" | "pixelate" | "box", pad: 0.2, shape: "rect" | "ellipse" });
+await readMetadata(blob);   // => { gps?, camera?, date?, raw, hasMetadata }
+await stripMetadata(blob);  // => Blob re-encoded without EXIF, GPS, XMP, IPTC
+```
+
+`img` can be an `ImageBitmap`, `Blob`/`File`, `ImageData`, `HTMLImageElement`, `HTMLCanvasElement`, `OffscreenCanvas`, `HTMLVideoElement` or `VideoFrame`. Blobs are decoded with their EXIF orientation applied. All coordinates are pixels in the (oriented) original image.
+
+### `detect(img, options)`
+
+| Option | Default | Meaning |
+|---|---|---|
+| `minFacePx` | `20` | Smallest face you care about, in original pixels. Smaller values add tiles (slower). |
+| `tiles` | `"auto"` | `"auto"` adds YuNet tiles when the photo is large enough that `minFacePx` faces would be missed by one 640 px pass. `false` runs one pass. |
+| `minScore` | `0.6` | Detector score cut-off. Lower finds more faces and more false boxes. |
+| `blazeface` | `true` | Also run BlazeFace full-range and merge. |
+| `maxTiles` | `36` | Upper bound on tiles; the tile scale drops to stay under it. |
+
+Each `Face` has five keypoints in this order: right eye, left eye, nose tip, right mouth corner, left mouth corner (the person's right, which is on the image's left). Faces only BlazeFace found have `source: "blazeface"` and estimated mouth corners.
+
+For privacy blurring, always let people add or remove boxes by hand. No detector finds every face.
+
+### `quality(img, { thresholds })`
+
+Checks one selfie and returns plain tips ("Move closer to the camera."). Defaults:
+
+| Check | Default | How |
+|---|---|---|
+| `faceCount` | exactly 1 | faces at least 35% of the main face's width (background faces are ignored) |
+| `faceSizePx` | ≥ 120 | shorter side of the face box |
+| `sharpness` | ≥ 40 | Laplacian variance of the face resized to 128 px wide |
+| `brightness` | 70–210 | mean luma of the face, 0–255 |
+| `yaw`, `pitch`, `roll` | ≤ 20°, 20°, 15° | from FaceLandmarker's transformation matrix |
+| `eyesOpen` | blink < 0.5 | `eyeBlinkLeft` / `eyeBlinkRight` blendshapes |
+
+Override any of them: `kit.quality(img, { thresholds: { minFacePx: 200, maxYaw: 10 } })`.
+
+### `<face-capture>`
+
+A minimal camera element that only lets the user take the photo when `quality` passes.
+
+```html
+<script type="module" src="/face-kit/face-capture.js"></script>
+<face-capture assets-base="/face-kit/" auto-capture></face-capture>
+<script>
+  document.querySelector("face-capture").addEventListener("capture", (e) => upload(e.detail.blob));
+</script>
+```
+
+Attributes: `assets-base`, `auto-capture` (takes the photo after 3 passing checks in a row), `interval` (ms, default 400), `facing` (`user` or `environment`). Events: `capture` `{ blob, quality }`, `quality` `{ quality }`, `error`. Set `el.thresholds = { ... }` to change the checks. Import from `sightradar-face-kit/capture` when you use a bundler.
+
+## Assets
+
+`npx face-kit-assets <dir>` copies everything the browser needs:
+
+```
+<dir>/ort/                ONNX Runtime WASM (plain: 14 MB; WebGPU build: 27 MB, skip with --no-webgpu)
+<dir>/mediapipe/          MediaPipe Tasks WASM (13 MB)
+<dir>/models/             yunet 0.2 MB, blazeface 1 MB, face_landmarker 3.6 MB, sface 9.4 MB (skip with --no-embed)
+<dir>/face-kit.js         self-contained ES module build
+<dir>/face-kit.worker.js  ready-made worker for createFaceKitWorker
+<dir>/face-capture.js     the <face-capture> element
+<dir>/LICENSES/, MODELS.md
+```
+
+Only what you use is downloaded: the browser fetches a model the first time a feature needs it. Serve `.wasm` with `Content-Type: application/wasm` and long cache headers; the files compress well with Brotli. Run the command in a `postinstall` or build script so the files match the installed version.
+
+ONNX Runtime runs single-threaded unless the page is cross-origin isolated (COOP/COEP headers), in which case `numThreads` is used.
+
+## Network guard
+
+`@mediapipe/tasks-vision` 1.5 sends usage logs (no image data) to `odml.pa.googleapis.com` every 60 seconds and has no setting to turn it off. face-kit installs a guard before MediaPipe loads:
+
+- **In a worker** (default `"strict"`): `fetch`, `XMLHttpRequest`, `sendBeacon`, `WebSocket` and `EventSource` may only reach the page's own origin and the origin of `assetsBase`.
+- **On the main thread** (default `"telemetry"`): only known telemetry hosts are blocked, so your app's own analytics and API calls keep working.
+
+Change it with `createFaceKit({ networkGuard: "strict" | "telemetry" | false })`. `blockedRequests()` lists what was refused. The test suite fails on any request that leaves the page's origin.
+
+## Benchmarks
+
+Measured in headless Chromium on a 4-vCPU Linux server, no GPU. Full numbers and method in [BENCHMARKS.md](BENCHMARKS.md).
+
+| 4000x3000 photo | WASM, 1 thread |
+|---|---|
+| `detect` (tiles auto, faces ≥ 20 px) | 707 ms |
+| `detect` (one pass, large faces only) | 53 ms |
+| `landmarks`, one face | 18 ms |
+| `embed`, one face | 166 ms |
+| `redact` 20 faces | 84 ms |
+| `stripMetadata` | 76 ms |
+
+On synthetic 12 MP group photos, the default settings found every face 24 px wide or larger (and 92% of all faces down to 12 px with `minFacePx: 12`); a single downscaled pass missed every face under about 48 px. 200 photos in a row ran with flat memory.
+
+## Honest limits
+
+- **Not identity verification.** SFace is a small model (128-d). It is good for "find the same person in my own photos" with a few hundred faces. It is much weaker than server-side models on profile views, blur, small faces and very large galleries. Do not use it to grant access to anything.
+- **No liveness or anti-spoofing.** `<face-capture>` checks photo quality, not whether a real person is in front of the camera.
+- **Recall is not 100%.** Tiny (under ~12 px), heavily blurred, masked and side-on faces are missed. For privacy blurring, add manual review.
+- **Landmarks are geometry, not identity.** Pose angles are estimates; treat them as "roughly facing the camera" checks.
+- **Metadata stripping re-encodes the image.** The colour profile is not carried over (the output is sRGB) and JPEG/WebP are re-compressed (quality 0.92 by default). HEIC input is only decoded where the browser supports it (Safari).
+- **Download size.** WASM runtimes plus models are 30–70 MB before compression, depending on features. Load them in a worker after the page is interactive.
+- **WebGPU** is opt-in (`backend: "webgpu"`, falls back to WASM without an adapter). It is not yet measured on real GPUs, so `backend: "auto"` currently uses WASM. MediaPipe always runs on its CPU path, which avoids slow GPU shader compiles on iOS.
+
+## Need 1:N search over millions of faces?
+
+face-kit is for a few photos on one device. If you need to search a selfie against a whole event gallery, index millions of faces, or run this server-side with higher accuracy, the [SightRadar face recognition API](https://sightradar.com/?utm_source=tool&utm_medium=face-kit) does 1:N search, 1:1 compare and detection over a REST API, billed per photo with no subscription.
+
+## Licences
+
+face-kit's code is MIT. The models and runtimes keep their own licences (MIT and Apache-2.0); see [MODELS.md](MODELS.md) for sources, SHA-256 hashes and notes on training data, and [LICENSES/](LICENSES/) for the full texts.
+
+## Contributing
+
+Issues and pull requests are welcome at [github.com/sightradar-hq/face-kit](https://github.com/sightradar-hq/face-kit). Tests run in headless Chromium: `npm run build && npx face-kit-assets examples/face-kit && npx playwright test`.
+
+Made by the SightRadar team.

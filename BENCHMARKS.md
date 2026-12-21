@@ -1,0 +1,80 @@
+# Benchmarks
+
+Measured on 22 December 2026 with face-kit 0.1.0, in headless Chromium 154.0.8037.57 on a 4-vCPU x86-64 Linux server with no GPU. ONNX Runtime Web ran on the WASM backend, single-threaded (no cross-origin isolation), and MediaPipe on its CPU (XNNPACK) path. A laptop or phone will differ; run the suite yourself with `npx playwright test bench --project=wasm`.
+
+All test images are synthetic: the faces are generated (no real people), and "group photos" are built by pasting those faces onto busy backgrounds at known sizes, so the true face boxes are known exactly. We do not publish numbers on public research face sets.
+
+## Detection recall on group photos with small faces
+
+Five synthetic 4000x3000 (12 MP) group photos, 50 faces each, 25 faces at each size. A face counts as found when a returned box overlaps the true box with IoU ≥ 0.3. Face size is the width of the face box in the original photo.
+
+| Face width (px) | default (`tiles: "auto"`, `minFacePx: 20`) | `minFacePx: 12` | one 640 px pass (`tiles: false`) |
+|---|---|---|---|
+| 12 | 2/25 | 8/25 | 0/25 |
+| 16 | 8/25 | 22/25 | 0/25 |
+| 20 | 22/25 | 25/25 | 0/25 |
+| 24 | 25/25 | 25/25 | 0/25 |
+| 32 | 25/25 | 25/25 | 0/25 |
+| 48 | 25/25 | 25/25 | 0/25 (rises with size) |
+| 64–200 | 100/100 | 100/100 | most |
+| **All sizes** | **82.8%** (207/250) | **92.0%** (230/250) | 43.6% (109/250) |
+| Extra boxes (not a true face), 5 photos | 11 | 8 | 5 |
+| Time per 12 MP photo | 707 ms | 1,151 ms | 56 ms |
+
+What this shows:
+
+- Tiling is what makes small faces findable. One downscaled pass (what most browser face libraries do) misses every face under about 48 px in a 12 MP photo.
+- With the defaults, every face of 24 px or more was found. Lower `minFacePx` to 12 to reach 16 px faces at about 1.6x the time.
+- On these synthetic photos BlazeFace full-range added no faces that YuNet tiles missed; it stays on by default as a second opinion, and `blazeface: false` saves about 15% of the time if you do not need it.
+- Synthetic photos are easier than real ones (no motion blur, masks, profile views or crowd occlusion). Expect lower recall on real event photos, and keep manual review in privacy tools.
+
+## Speed
+
+One 4000x3000 (12 MP) JPEG with 20 faces, median of 5 runs after one warm-up.
+
+| Step | WASM (1 thread) |
+|---|---|
+| Decode JPEG blob (`createImageBitmap`) | 22 ms |
+| `detect` default (tiles auto, `minFacePx: 20`) | 707 ms |
+| `detect` with `minFacePx: 40` | 250 ms |
+| `detect` with `tiles: false` | 53 ms |
+| `detect` from the JPEG blob (decode + detect) | 708 ms |
+| `landmarks`, one face (800 px photo) | 18 ms |
+| `embed`, one face | 166 ms |
+| `quality`, 800 px selfie | 60 ms |
+| `redact` blur, 20 faces on the 12 MP canvas | 84 ms |
+| `stripMetadata`, 12 MP JPEG | 76 ms |
+| Load models (`createFaceKit` with detect) | 313 ms (local server) |
+
+**WebGPU:** the test servers have no GPU, so Chromium's WebGPU ran on SwiftShader (a software rasteriser). It works: the whole functional suite passes on WebGPU (same 4 faces on the sample; similarity scores within 0.025 of WASM, every pair on the same side of the threshold). But software WebGPU is far slower than WASM (about 3.2 s for a 900 px detect), so the number says nothing about real GPUs and is not used here. WebGPU numbers on real hardware will be added; until then `backend: "wasm"` is the safe choice for these small models.
+
+## Memory over 200 photos
+
+200 photos in a row, each a 4000x3000 JPEG with 18 faces (8 distinct photos cycled): decode, detect, pixelate every face, re-encode as JPEG. This is what a batch blur tool does.
+
+| After photo | 0 | 50 | 100 | 150 | 200 |
+|---|---|---|---|---|---|
+| Chromium resident memory, all processes (MB) | 1,097 | 1,260 | 1,207 | 1,191 | 1,227 |
+| JS heap after GC (MB) | – | 62 | 8 | 8 | 8 |
+
+No crash, and memory stayed flat after the first photos (no leak). 200 photos took 174 s (0.87 s per 12 MP photo for the whole decode-detect-redact-encode loop); 3,250 faces were found.
+
+## Metadata stripping
+
+A JPEG with EXIF (camera make, model, lens, software, date), GPS, XMP (creator and GPS) and IPTC (by-line) blocks was passed through `stripMetadata` to JPEG, PNG and WebP. Each output was re-read with exifr and scanned byte by byte for `Exif`, `http://ns.adobe.com/xap`, `Photoshop 3.0`, `8BIM`, `eXIf`, `iTXt` and the fixture's own strings. All three outputs: no metadata found, no markers found.
+
+## Embedding sanity (SFace int8)
+
+Cosine similarity, default threshold 0.363.
+
+| Pair | Similarity |
+|---|---|
+| Same synthetic person, two different photos | 0.661 |
+| Same photo, mirrored, resized and darkened | 0.937 |
+| Different synthetic people (10 pairs) | 0.035 – 0.280 |
+
+All same-person pairs scored above the threshold and all different-person pairs below it. This is a sanity check on a handful of generated faces, not an accuracy figure.
+
+## Network
+
+Every test fails on any request that leaves the page's origin or carries a body. MediaPipe's built-in usage logging (`odml.pa.googleapis.com`) was blocked by face-kit's network guard in every run; no request left the test server.

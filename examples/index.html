@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>face-kit demo: on-device face detection, blur, landmarks, quality and metadata strip</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 960px; margin: 24px auto; padding: 0 16px; color: #1a1a1a; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .muted { color: #666; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  button, select, input[type=file] { font: inherit; }
+  button { padding: 6px 12px; border-radius: 6px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+  canvas { max-width: 100%; border-radius: 8px; background: #f2f2f2; }
+  pre { background: #f6f6f6; padding: 12px; border-radius: 8px; overflow: auto; max-height: 320px; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>face-kit demo</h1>
+<p class="muted">Everything runs in this tab. Photos are not uploaded: open DevTools → Network and watch. <a href="https://github.com/sightradar-hq/face-kit">Source</a></p>
+
+<div class="row">
+  <input type="file" id="file" accept="image/*">
+  <button id="sample">Use the sample group photo</button>
+  <select id="style"><option>blur</option><option>pixelate</option><option>box</option></select>
+  <button id="redact">Hide faces</button>
+  <button id="landmarks">Landmarks</button>
+  <button id="quality">Selfie quality</button>
+  <button id="strip">Download without metadata</button>
+</div>
+<canvas id="view" width="900" height="600"></canvas>
+<pre id="log">Loading models…</pre>
+
+<script type="module">
+  // Run `npm run build && npx face-kit-assets examples/face-kit` first, then serve the repo root.
+  import { createFaceKit, redact, readMetadata, stripMetadata } from "./face-kit/face-kit.js";
+
+  const $ = (id) => document.getElementById(id);
+  const log = (x) => ($("log").textContent = typeof x === "string" ? x : JSON.stringify(x, null, 2));
+  const kit = await createFaceKit({ assetsBase: "./face-kit/", features: ["detect"] });
+  log(`Ready (backend: ${kit.backend}). Pick a photo.`);
+
+  let blob, bitmap, faces = [];
+  const canvas = $("view"), g = canvas.getContext("2d");
+
+  function draw(boxes = true) {
+    canvas.width = bitmap.width; canvas.height = bitmap.height;
+    g.drawImage(bitmap, 0, 0);
+    if (!boxes) return;
+    g.lineWidth = Math.max(2, bitmap.width / 400);
+    g.strokeStyle = "#00c853";
+    for (const f of faces) g.strokeRect(f.box.x, f.box.y, f.box.w, f.box.h);
+  }
+
+  async function use(b) {
+    blob = b;
+    bitmap = await createImageBitmap(b, { imageOrientation: "from-image" });
+    const t0 = performance.now();
+    faces = await kit.detect(bitmap);
+    const ms = Math.round(performance.now() - t0);
+    draw();
+    const meta = await readMetadata(b);
+    log({ faces: faces.length, ms, size: `${bitmap.width}x${bitmap.height}`, gps: meta.gps ?? "none", camera: meta.camera ?? "none" });
+  }
+
+  $("file").onchange = (e) => e.target.files[0] && use(e.target.files[0]);
+  $("sample").onclick = async () => use(await (await fetch("../test/fixtures/group.webp")).blob());
+  $("redact").onclick = () => { if (!bitmap) return; draw(false); redact(canvas, faces, { style: $("style").value, pad: 0.2 }); };
+  $("landmarks").onclick = async () => {
+    if (!faces.length) return;
+    draw(false);
+    g.fillStyle = "#00e5ff";
+    const r = Math.max(1, bitmap.width / 600);
+    for (const f of faces) {
+      const lm = await kit.landmarks(bitmap, f);
+      if (lm) for (const [x, y] of lm.points) g.fillRect(x - r / 2, y - r / 2, r, r);
+    }
+  };
+  $("quality").onclick = async () => bitmap && log(await kit.quality(bitmap));
+  $("strip").onclick = async () => {
+    if (!blob) return;
+    const clean = await stripMetadata(blob);
+    const after = await readMetadata(clean);
+    log({ before: (await readMetadata(blob)).hasMetadata, after: after.hasMetadata, bytes: clean.size });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(clean); a.download = "clean.jpg"; a.click();
+  };
+</script>
+</body>
+</html>

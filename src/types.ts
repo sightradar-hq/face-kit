@@ -1,0 +1,145 @@
+/** Anything face-kit accepts as an image. */
+export type ImageInput =
+  | ImageBitmap
+  | Blob
+  | ImageData
+  | HTMLImageElement
+  | HTMLCanvasElement
+  | OffscreenCanvas
+  | HTMLVideoElement
+  | VideoFrame;
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A detected face. Coordinates are pixels in the original image. */
+export interface Face {
+  box: Box;
+  /** Detector confidence, 0..1. */
+  score: number;
+  /**
+   * Five points in this order: right eye, left eye, nose tip, right mouth corner,
+   * left mouth corner ("right" is the person's right, which is on the image's left).
+   */
+  keypoints: [number, number][];
+  /** Which detector found it. "blazeface" faces have estimated mouth corners. */
+  source: "yunet" | "blazeface";
+}
+
+export type Feature = "detect" | "landmarks" | "quality" | "embed";
+export type Backend = "auto" | "wasm" | "webgpu";
+
+export interface FaceKitOptions {
+  /** URL prefix where `npx face-kit-assets <dir>` copied the files. Default "/face-kit/". */
+  assetsBase?: string;
+  /** Models to load up front. Anything else loads the first time you use it. Default ["detect"]. */
+  features?: Feature[];
+  /** ONNX Runtime backend for YuNet and SFace. "auto" (default) currently means WASM; "webgpu" uses WebGPU when an adapter exists, else WASM. */
+  backend?: Backend;
+  /** WASM threads for ONNX Runtime. Default 1 (needs cross-origin isolation for more). */
+  numThreads?: number;
+  /**
+   * Blocks MediaPipe's built-in usage logging to Google. "auto" (default) is "strict" in a worker
+   * (only your own origin and assetsBase's origin) and "telemetry" on the main thread (only known
+   * telemetry hosts). false turns it off.
+   */
+  networkGuard?: "auto" | "strict" | "telemetry" | false;
+}
+
+export interface DetectOptions {
+  /** Smallest face you care about, in original-image pixels. Default 20. */
+  minFacePx?: number;
+  /** "auto" tiles large images so small faces are found; false runs one downscaled pass. Default "auto". */
+  tiles?: "auto" | false;
+  /** Minimum detector score. Default 0.6. */
+  minScore?: number;
+  /** Also run BlazeFace full-range and merge its boxes. Default true. */
+  blazeface?: boolean;
+  /** IoU above which two boxes are the same face. Default 0.3. */
+  nmsIou?: number;
+  /** Upper bound on YuNet tiles for one image. Default 36. */
+  maxTiles?: number;
+}
+
+export interface LandmarksResult {
+  /** 478 points [x, y, z]. x and y are pixels in the original image; z uses the same scale as x (smaller = closer to camera). */
+  points: [number, number, number][];
+  /** 52 blendshape scores by name, 0..1 (eyeBlinkLeft, jawOpen, ...). */
+  blendshapes?: Record<string, number>;
+  /** 4x4 face transformation matrix, column-major (as MediaPipe returns it). */
+  matrix: number[];
+  /** Head pose in degrees derived from the matrix: 0,0,0 faces the camera. */
+  pose: { yaw: number; pitch: number; roll: number };
+}
+
+export interface QualityThresholds {
+  faceCount: number; // exact number of faces wanted, default 1
+  minFacePx: number; // default 120
+  minSharpness: number; // Laplacian variance on a 128 px face crop, default 40
+  minBrightness: number; // mean luma 0..255, default 70
+  maxBrightness: number; // default 210
+  maxYaw: number; // degrees, default 20
+  maxPitch: number; // default 20
+  maxRoll: number; // default 15
+  maxBlink: number; // eyeBlink blendshape score, default 0.5
+}
+
+export interface QualityChecks {
+  /** Faces clearly in the shot (at least 35% of the main face's width); background faces are ignored. */
+  faceCount: number;
+  faceSizePx: number;
+  sharpness: number;
+  brightness: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  eyesOpen: boolean;
+  /** Not measured yet in this version. */
+  occlusion?: number;
+}
+
+export interface QualityResult {
+  passed: boolean;
+  checks: QualityChecks;
+  /** Which checks failed, by name. */
+  failed: (keyof QualityChecks)[];
+  /** Short, user-facing advice for each failed check. */
+  tips: string[];
+  /** The face the checks were run on (the largest one). */
+  face?: Face;
+}
+
+export interface RedactOptions {
+  style?: "blur" | "pixelate" | "box";
+  /** Grow each box by this fraction of its size on every side. Default 0.2. */
+  pad?: number;
+  /** Blur radius as a fraction of the face size (blur). Default 0.25. */
+  strength?: number;
+  /** Pixelate block count across the face (pixelate). Default 8. */
+  blocks?: number;
+  /** Fill colour (box). Default "#000". */
+  color?: string;
+  /** "ellipse" or "rect". Default "rect". */
+  shape?: "rect" | "ellipse";
+}
+
+export interface ImageMetadata {
+  gps?: { latitude: number; longitude: number; altitude?: number };
+  camera?: { make?: string; model?: string; lens?: string; software?: string };
+  date?: Date;
+  /** Every tag exifr found (EXIF, GPS, XMP, IPTC, ICC), keyed by tag name. */
+  raw: Record<string, unknown>;
+  /** True when the file had any EXIF, GPS, XMP or IPTC block. */
+  hasMetadata: boolean;
+}
+
+export interface StripOptions {
+  /** Output type. Default: same as input for JPEG/PNG/WebP, else image/jpeg. */
+  type?: "image/jpeg" | "image/png" | "image/webp";
+  /** Encoder quality for JPEG/WebP, 0..1. Default 0.92. */
+  quality?: number;
+}
