@@ -10,6 +10,8 @@ import { createBlazeFace, createLandmarker, detectBlazeFace, runLandmarks } from
 import { alignFace, runSFace, similarity, DEFAULT_THRESHOLD } from "./embed.js";
 import { DEFAULT_QUALITY, faceStats, scoreQuality } from "./quality.js";
 import { installNetworkGuard } from "./guard.js";
+import { FaceKitUnavailableError, type Capabilities } from "./errors.js";
+export { FaceKitUnavailableError, type Capabilities, type Capability } from "./errors.js";
 
 export interface FaceKit {
   /** Find faces. Boxes and keypoints are in original-image pixels. Sorted by score. */
@@ -28,12 +30,30 @@ export interface FaceKit {
   readonly backend: "wasm" | "webgpu" | undefined;
   /** Load a feature's models now instead of on first use. */
   load(features: Feature[]): Promise<void>;
+  /**
+   * What works in this browser. MediaPipe (BlazeFace, landmarks) needs WebGL even on its CPU path;
+   * without it detect runs on YuNet only, landmarks() throws a FaceKitUnavailableError and
+   * quality() skips pose and eyes-open (listed in result.unavailable).
+   */
+  readonly capabilities: Capabilities;
   /** Free every model. The kit cannot be used afterwards. */
   dispose(): void;
 }
 
+/** True when a WebGL context can be created (MediaPipe needs one even on its CPU path). */
+export function hasWebGL(): boolean {
+  try {
+    const c: any = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1)
+      : typeof document !== "undefined" ? document.createElement("canvas") : null;
+    if (!c) return false;
+    return !!(c.getContext("webgl2") || c.getContext("webgl"));
+  } catch {
+    return false;
+  }
+}
+
 /** Library version. */
-export const VERSION = "0.1.2";
+export const VERSION = "0.1.3";
 
 export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceKit> {
   let assetsBase = options.assetsBase ?? "/face-kit/";
@@ -57,14 +77,61 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
   const ort = () => once("ort", async () => (rt = await loadOrt(assetsBase, backend, numThreads)));
   const yunet = () => once("yunet", async () => createSession(await ort(), assetsBase + "models/yunet_2023mar.onnx"));
   const sface = () => once("sface", async () => createSession(await ort(), assetsBase + "models/sface_2021dec_int8.onnx"));
-  const blaze = () => once("blaze", () => createBlazeFace(assetsBase));
-  const landmarker = () => once("landmarker", () => createLandmarker(assetsBase));
+  const blazeRaw = () => once("blaze", () => createBlazeFace(assetsBase));
+  const landmarkerRaw = () => once("landmarker", () => createLandmarker(assetsBase));
   let disposed = false;
+
+  const webgl = hasWebGL();
+  const noGl = "WebGL is not available (MediaPipe needs it even on its CPU path)";
+  const caps: Capabilities = {
+    webgl,
+    blazeface: webgl ? { available: undefined } : { available: false, reason: noGl },
+    landmarks: webgl ? { available: undefined } : { available: false, reason: noGl },
+  };
+  const why = (e: unknown) => String((e as any)?.message ?? e);
+  /** BlazeFace, or null when it cannot run here (detect then uses YuNet only). */
+  const blaze = async () => {
+    if (caps.blazeface.available === false) return null;
+    try {
+      const d = await blazeRaw();
+      caps.blazeface = { available: true };
+      return d;
+    } catch (e) {
+      caps.blazeface = { available: false, reason: why(e) };
+      return null;
+    }
+  };
+  /** FaceLandmarker, or null when it cannot run here. */
+  const landmarkerSafe = async () => {
+    if (caps.landmarks.available === false) return null;
+    try {
+      const l = await landmarkerRaw();
+      caps.landmarks = { available: true };
+      return l;
+    } catch (e) {
+      caps.landmarks = { available: false, reason: why(e) };
+      return null;
+    }
+  };
+  const landmarker = async () => {
+    const l = await landmarkerSafe();
+    if (!l) throw new FaceKitUnavailableError("landmarks", caps.landmarks.reason ?? "unknown");
+    return l;
+  };
+  /** Run landmarks, turning a runtime MediaPipe failure into "unavailable". */
+  const tryLandmarks = (l: any, s: Source, face?: Face) => {
+    try {
+      return runLandmarks(l, s, face);
+    } catch (e) {
+      caps.landmarks = { available: false, reason: why(e) };
+      throw new FaceKitUnavailableError("landmarks", caps.landmarks.reason!);
+    }
+  };
 
   const loaders: Record<Feature, () => Promise<unknown>> = {
     detect: () => Promise.all([yunet(), blaze()]),
-    landmarks: () => landmarker(),
-    quality: () => Promise.all([yunet(), blaze(), landmarker()]),
+    landmarks: () => landmarkerSafe(),
+    quality: () => Promise.all([yunet(), blaze(), landmarkerSafe()]),
     embed: () => Promise.all([yunet(), sface()]),
   };
   const load = async (features: Feature[]) => {
@@ -81,7 +148,17 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
     const regions = planRegions(s.width, s.height, minFacePx, o.tiles ?? "auto", o.maxTiles ?? 36);
     const [session, r] = await Promise.all([yunet(), ort()]);
     let faces = await detectYunet(r.ort, session, s, regions, minScore);
-    if (o.blazeface !== false) faces = faces.concat(detectBlazeFace(await blaze(), s, Math.max(0.5, minScore)));
+    if (o.blazeface !== false) {
+      const det = await blaze();
+      if (det) {
+        try {
+          faces = faces.concat(detectBlazeFace(det, s, Math.max(0.5, minScore)));
+        } catch (e) {
+          // For example no WebGL at run time: keep the YuNet faces, stop using BlazeFace.
+          caps.blazeface = { available: false, reason: why(e) };
+        }
+      }
+    }
     faces = nms(faces, o.nmsIou ?? 0.3);
     const minSide = minFacePx * 0.7;
     return faces.filter((f) => Math.max(f.box.w, f.box.h) >= minSide).sort((a, b) => b.score - a.score);
@@ -104,8 +181,11 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
     },
     similarity,
     load,
+    get capabilities() {
+      return { webgl: caps.webgl, blazeface: { ...caps.blazeface }, landmarks: { ...caps.landmarks } };
+    },
     detect: (img, opts) => withSource(img, (s) => detectSource(s, opts)),
-    landmarks: (img, face) => withSource(img, async (s) => runLandmarks(await landmarker(), s, face)),
+    landmarks: (img, face) => withSource(img, async (s) => tryLandmarks(await landmarker(), s, face)),
     quality: (img, opts = {}) =>
       withSource(img, async (s) => {
         const t = { ...DEFAULT_QUALITY, ...opts.thresholds };
@@ -115,8 +195,15 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
         // Small faces far in the background do not fail a selfie.
         const inFrame = face ? faces.filter((f) => f.box.w >= face.box.w * 0.35) : faces;
         const stats = face ? faceStats(s, face) : undefined;
-        const lm = face ? runLandmarks(await landmarker(), s, face) : null;
-        return scoreQuality(inFrame, face, stats, lm, t, { width: s.width, height: s.height });
+        let lm = null;
+        let lmMissing = false;
+        if (face) {
+          const l = await landmarkerSafe();
+          if (l) {
+            try { lm = tryLandmarks(l, s, face); } catch { lmMissing = true; }
+          } else lmMissing = true;
+        }
+        return scoreQuality(inFrame, face, stats, lm, t, { width: s.width, height: s.height }, lmMissing);
       }),
     embed: (img, face) =>
       withSource(img, async (s) => {

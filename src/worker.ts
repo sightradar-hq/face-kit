@@ -14,13 +14,14 @@ const methods: Record<string, (...a: any[]) => any> = {
   async init(opts) {
     kit = createFaceKit(opts);
     const k = await kit;
-    return { backend: k.backend, DEFAULT_THRESHOLD: k.DEFAULT_THRESHOLD };
+    return { backend: k.backend, DEFAULT_THRESHOLD: k.DEFAULT_THRESHOLD, capabilities: k.capabilities };
   },
   async detect(img, o) { return (await need()).detect(img, o); },
   async landmarks(img, f) { return (await need()).landmarks(img, f); },
   async quality(img, o) { return (await need()).quality(img, o); },
   async embed(img, f) { return (await need()).embed(img, f); },
   async load(f) { await (await need()).load(f); return (await need()).backend; },
+  async capabilities() { return (await need()).capabilities; },
   readMetadata: (b) => readMetadata(b),
   stripMetadata: (b, o) => stripMetadata(b, o),
   blocked: async () => (await import("./guard.js")).blockedRequests(),
@@ -40,6 +41,6 @@ self.onmessage = async (e: MessageEvent) => {
     const transfer = result instanceof Float32Array ? [result.buffer] : [];
     (self as any).postMessage({ id, result }, transfer);
   } catch (err: any) {
-    (self as any).postMessage({ id, error: String(err?.message ?? err) });
+    (self as any).postMessage({ id, error: String(err?.message ?? err), code: err?.code, feature: err?.feature, reason: err?.reason });
   }
 };

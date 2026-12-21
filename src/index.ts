@@ -1,4 +1,4 @@
-export { createFaceKit, VERSION, type FaceKit } from "./kit.js";
+export { createFaceKit, VERSION, FaceKitUnavailableError, hasWebGL, type FaceKit, type Capabilities, type Capability } from "./kit.js";
 export { redact } from "./redact.js";
 export { readMetadata, stripMetadata } from "./metadata.js";
 export { stripMetadataBytes, detectFormat, webpMetadata, type LosslessResult } from "./lossless.js";

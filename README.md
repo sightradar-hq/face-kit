@@ -160,6 +160,15 @@ Only what you use is downloaded: the browser fetches a model the first time a fe
 
 ONNX Runtime runs single-threaded unless the page is cross-origin isolated (COOP/COEP headers), in which case `numThreads` is used.
 
+## Browsers without WebGL
+
+MediaPipe (BlazeFace and FaceLandmarker) needs a WebGL context even on its CPU path. When there is none (WebGL switched off, blocked GPU, some VMs and headless setups), face-kit keeps working:
+
+- `detect` runs on YuNet alone, the same as `detect(img, { blazeface: false })`.
+- `landmarks` throws a `FaceKitUnavailableError` (`error.code === "FACEKIT_UNAVAILABLE"`, with `feature` and `reason`), also through the worker client.
+- `quality` skips the pose and eyes-open checks instead of failing them: `result.unavailable` lists them and `result.complete` is `false`. The `<face-capture>` engine adapter marks those checks as skipped.
+- `kit.capabilities` (or `await workerKit.capabilities()`) tells you what runs: `{ webgl, blazeface: { available, reason }, landmarks: { available, reason } }`.
+
 ## Network guard
 
 `@mediapipe/tasks-vision` 1.5 sends usage logs (no image data) to `odml.pa.googleapis.com` every 60 seconds and has no setting to turn it off. face-kit installs a guard before MediaPipe loads:

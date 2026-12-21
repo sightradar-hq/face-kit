@@ -110,6 +110,13 @@ export interface QualityResult {
   checks: QualityChecks;
   /** Which checks failed, by name. */
   failed: (keyof QualityChecks)[];
+  /**
+   * Checks that could not run in this browser (pose and eyes-open need MediaPipe landmarks,
+   * which need WebGL). They are skipped, not failed; `passed` covers the other checks only.
+   */
+  unavailable: (keyof QualityChecks)[];
+  /** False when some checks were unavailable. */
+  complete: boolean;
   /** Short, user-facing advice for each failed check. */
   tips: string[];
   /** The face the checks were run on (the largest one). */

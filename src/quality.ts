@@ -99,6 +99,7 @@ export function scoreQuality(
   lm: LandmarksResult | null,
   t: QualityThresholds,
   size: { width: number; height: number },
+  landmarksUnavailable = false,
 ): QualityResult {
   const frame = face ? frameCheck(face, size.width, size.height, t.maxFaceRatio) : "ok";
   const blinkL = lm?.blendshapes?.eyeBlinkLeft ?? 0;
@@ -125,7 +126,9 @@ export function scoreQuality(
     if (checks.brightness < t.minBrightness) fail("brightness", TIPS.brightnessLow);
     else if (checks.brightness > t.maxBrightness) fail("brightness", TIPS.brightnessHigh);
     if (checks.sharpness < t.minSharpness) fail("sharpness", TIPS.sharpness);
-    if (!lm) {
+    if (landmarksUnavailable) {
+      // Pose and eyes need MediaPipe landmarks, which cannot run here: skip, do not fail.
+    } else if (!lm) {
       fail("yaw", TIPS.yaw);
     } else {
       if (Math.abs(checks.yaw) > t.maxYaw) fail("yaw", TIPS.yaw);
@@ -134,8 +137,11 @@ export function scoreQuality(
       if (!checks.eyesOpen) fail("eyesOpen", TIPS.eyesOpen);
     }
   }
+  const unavailable: (keyof QualityChecks)[] = landmarksUnavailable && face ? ["yaw", "pitch", "roll", "eyesOpen"] : [];
   return {
     passed: failed.length === 0,
+    unavailable,
+    complete: unavailable.length === 0,
     checks,
     failed,
     tips,

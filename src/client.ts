@@ -3,6 +3,7 @@ import type {
   QualityResult, QualityThresholds, StripOptions,
 } from "./types.js";
 import { similarity, DEFAULT_THRESHOLD } from "./embed.js";
+import { FaceKitUnavailableError, type Capabilities } from "./errors.js";
 
 export interface FaceKitWorker {
   detect(img: ImageBitmap | Blob | ImageData, opts?: DetectOptions): Promise<Face[]>;
@@ -12,6 +13,8 @@ export interface FaceKitWorker {
   readMetadata(blob: Blob): Promise<ImageMetadata>;
   stripMetadata(blob: Blob, opts?: StripOptions): Promise<Blob>;
   load(features: Feature[]): Promise<void>;
+  /** What works in this browser (see FaceKit.capabilities). Updated as features load. */
+  capabilities(): Promise<Capabilities>;
   /** URLs the worker's network guard refused (MediaPipe usage logs, for example). */
   blockedRequests(): Promise<string[]>;
   similarity(a: ArrayLike<number>, b: ArrayLike<number>): number;
@@ -42,7 +45,9 @@ export async function createFaceKitWorker(options: WorkerOptions = {}): Promise<
     const p = pending.get(e.data?.id);
     if (!p) return;
     pending.delete(e.data.id);
-    if ("error" in e.data) p.rej(new Error(e.data.error));
+    if ("error" in e.data) {
+      p.rej(e.data.code === "FACEKIT_UNAVAILABLE" ? new FaceKitUnavailableError(e.data.feature, e.data.reason) : new Error(e.data.error));
+    }
     else p.res(e.data.result);
   };
   worker.onerror = (e) => {
@@ -72,6 +77,7 @@ export async function createFaceKitWorker(options: WorkerOptions = {}): Promise<
     readMetadata: (b) => call("readMetadata", [b]),
     stripMetadata: (b, o) => call("stripMetadata", [b, o]),
     blockedRequests: () => call("blocked", []),
+    capabilities: () => call("capabilities", []),
     load: async (f) => { backend = await call("load", [f]); },
     dispose() {
       call("dispose", []).finally(() => worker.terminate());

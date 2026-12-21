@@ -309,3 +309,4 @@ test("lossless metadata strip: JPEG, PNG, WebP keep image bytes and pixels", asy
   expect(m.gifLosslessError).toContain("lossless");
   expect(bad).toEqual([]);
 });
+
