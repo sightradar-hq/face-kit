@@ -127,7 +127,7 @@ By default a face gets a **soft blur in the shape of the face**: an oval turned 
 | Option | Default | Meaning |
 |---|---|---|
 | `style` | `"blur"` | `"pixelate"` uses square blocks, cut to the shape of the face; `"box"` is a solid box. |
-| `strength` | `"soft"` | `"soft"` looks natural. `"strong"` blurs more and evens out the light and colour of the face. Both also set the size of the pixel blocks. (`"light"` and `"medium"` are old names for `"soft"`.) Or a number: the blur's standard deviation as a share of the face's short side; smaller numbers hide people less well. |
+| `strength` | `"soft"` | How the blur looks: `"soft"` looks natural, `"strong"` is smoother and more even. It also sets the size of the pixel blocks: **use `"strong"` with `style: "pixelate"`**, it gives the larger blocks. (`"light"` and `"medium"` are old names for `"soft"`.) Or a number: the blur's standard deviation as a share of the face's short side; smaller numbers blur less. |
 | `even` | from `strength` | How far the blur of a face is mixed towards one even skin tone, `0` to `1`: `0.25` for soft, `0.75` for strong. |
 | `pad` | `0.2` | Reach: fully covered to `1 + pad/2` (1.1) times the face, faded out by `1 + 1.5 pad` (1.3) times. |
 | `margin` | `0` | Cover more: grows the face by this share of its size on every side. A face already gets a small margin, and a larger one on a turned head or when the eye positions are unknown (`turnMargin(face)` returns it); your margin is added to that. |
@@ -139,7 +139,14 @@ By default a face gets a **soft blur in the shape of the face**: an oval turned 
 
 Every size is a share of the face, so a small preview and a full-size export of the same photo look the same. Pass the whole `Face`, not just its box, so the oval can follow the head's tilt. Boxes are in canvas pixels; a transform or blend mode left on the context is ignored. `faceOval(face)` returns the oval (`cx`, `cy`, `rx`, `ry`, `angle`) if you want to draw it.
 
-**Which one to use?** The soft blur is made to look natural: the photo stays pleasant to look at, and the face is hidden. For sensitive photos, where somebody may try hard to find out who it is, use `strength: "strong"`, `style: "pixelate"` or `style: "box"`; the solid box is the safest. No cover hides what is around the face: hair, clothes and the place can still tell people who it is.
+**Which one to use?** The blur is made to look natural. It covers the face, but it is not made to withstand somebody who works hard to find out who it is. For a sensitive photo use the black box or pixel blocks:
+
+```ts
+redact(canvas, faces, { style: "box" });                            // keeps nothing of the covered area
+redact(canvas, faces, { style: "pixelate", strength: "strong" });   // always with "strong"
+```
+
+No cover is a promise that nobody can recognise a person: hair, clothes and the place can still give someone away. Check every photo before you share it.
 
 ### `quality(img, { thresholds })`
 

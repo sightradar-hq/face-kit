@@ -17,8 +17,8 @@ export type RedactLevel = "soft" | "strong";
  * The named strengths: blur as a share of the face's short side, how far the blur is mixed towards one even
  * tone, and pixel blocks across the covered face.
  *
- * "soft" is the default and looks natural. "strong" leaves less of the light and colour of the face; it, the
- * pixel blocks and the solid box are the safer choice for sensitive photos.
+ * "soft" is the default and looks natural. "strong" is smoother and more even. Pixel blocks should always be
+ * used with "strong". For a sensitive photo use the solid box or pixel blocks.
  */
 export const REDACT_LEVELS: Readonly<Record<RedactLevel, { blur: number; even: number; blocks: number }>> = Object.freeze({
   soft: { blur: 0.24, even: 0.25, blocks: 4 },

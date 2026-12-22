@@ -151,7 +151,7 @@ export interface QualityResult {
 }
 
 export interface RedactOptions {
-  /** "blur" (default) is soft and face-shaped. "pixelate" uses square blocks, cut to the shape of the face. "box" is a solid box. */
+  /** "blur" (default) is soft and face-shaped. "pixelate" uses square blocks, cut to the shape of the face; use it with strength: "strong". "box" is a solid box. */
   style?: "blur" | "pixelate" | "box";
   /**
    * How far past the face the cover reaches. Default 0.2: fully covered to 1 + pad/2 = 1.1 times the face and its margin,
@@ -168,10 +168,11 @@ export interface RedactOptions {
    */
   unit?: number;
   /**
-   * "soft" (default) looks natural. "strong" blurs more and evens out the light and colour of the face; use it,
-   * the pixel blocks or the solid box for sensitive photos. Works for blur and pixelate.
+   * How the blur looks: "soft" (default) looks natural, "strong" is smoother and more even. It also sets the size
+   * of the pixel blocks: always use "strong" with style "pixelate". For a sensitive photo use the solid box, which
+   * keeps nothing of the covered area, or pixel blocks.
    * "light" and "medium" are old names for "soft". A number sets the blur itself (its standard deviation, as a
-   * fraction of the face's short side; soft is 0.24, strong 0.3). Smaller numbers hide people less well.
+   * fraction of the face's short side; soft is 0.24, strong 0.3). Smaller numbers blur less.
    */
   strength?: number | "soft" | "strong" | "light" | "medium";
   /** How far the blur of a face is mixed towards one even skin tone, 0 to 1. Default 0.25 for "soft", 0.75 for "strong". */
