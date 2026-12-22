@@ -214,7 +214,7 @@ test("margin widens every shape; a face without keypoints gets an upright oval",
   console.log(JSON.stringify(r));
   for (const [k, [face, head, wide]] of Object.entries<number[]>(r)) {
     // Half the box is 50 px. A face without keypoints has the larger margin already; the solid box too, when it is an oval.
-    const base = k.includes("face") ? 75 : 50;
+    const base = k.includes("face") ? 65 : 50;
     expect(face, k).toBeGreaterThanOrEqual(base);
     expect(head, k).toBeGreaterThanOrEqual(base + 24);
     expect(wide, k).toBeGreaterThanOrEqual(base + 59);

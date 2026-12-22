@@ -122,7 +122,7 @@ For privacy blurring, always let people add or remove boxes by hand. No detector
 
 ### `redact(canvas, faces, options)`
 
-By default a face gets a **soft blur in the shape of the face**: an oval turned with the head, equally strong all over, with colours that ease into the photo at the rim and no visible edge. On a turned head it reaches further, over the ear, beard and hairline. The background stays sharp.
+By default a face gets a **soft blur in the shape of the face**: an oval turned with the head, equally strong all over, with colours that ease into the photo at the rim and no visible edge. On a turned head it reaches a little further, towards the ear, beard and hairline. The background stays sharp.
 
 | Option | Default | Meaning |
 |---|---|---|

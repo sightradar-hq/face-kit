@@ -30,7 +30,7 @@ const OLD_NAMES: Record<string, RedactLevel> = { light: "soft", medium: "soft" }
 
 /** Margin of a front view, and how much a fully turned head adds to it, as shares of the face box on every side. */
 const FRONT_MARGIN = 0.05;
-const TURN_MARGIN = 0.2;
+const TURN_MARGIN = 0.1;
 
 /**
  * How much more than the face to cover, as a share of the box on every side. On a turned head the ear, beard
