@@ -58,8 +58,8 @@ for (const style of ["blur", "pixelate"]) for (const strength of ["light", "medi
   });
 }
 
-test("only the face changes: hair, background and the corners of the box stay sharp, with no visible edge", async ({ page }) => {
-  const r = await page.evaluate(async () => {
+for (const style of ["blur", "pixelate"]) test(`${style}: only the face changes: hair, background and the corners of the box stay sharp, with no visible edge`, async ({ page }) => {
+  const r = await page.evaluate(async (style) => {
     const { FK } = window as any;
     const W = 600, H = 700;
     // Fine stripes everywhere: any pixel that is touched loses contrast.
@@ -68,13 +68,13 @@ test("only the face changes: hair, background and the corners of the box stay sh
     const face = (deg: number, w: number, h: number) => ({ box: { x: 300 - w / 2, y: 350 - h / 2, w, h }, score: 0.9, source: "yunet", keypoints: kp(deg) });
     const orig = make().getContext("2d")!.getImageData(0, 0, W, H).data;
     const changed = (c: OffscreenCanvas) => { const d = c.getContext("2d")!.getImageData(0, 0, W, H).data; return (x: number, y: number) => { const i = (Math.round(y) * W + Math.round(x)) * 4; return Math.abs(d[i] - orig[i]); }; };
-    const up = make(); FK.redact(up, [face(0, 200, 260)]);
+    const up = make(); FK.redact(up, [face(0, 200, 260)], { style });
     const u = changed(up);
     const d = up.getContext("2d")!.getImageData(0, 0, W, H).data;
     let step = 0; // largest jump between neighbours along a row through the middle, stripes are horizontal
     for (let x = 100; x < 500; x++) { const i = (350 * W + x) * 4; step = Math.max(step, Math.abs(d[i] - d[i - 4])); }
     const o45 = FK.faceOval(face(45, 236, 236)), oSide = FK.faceOval({ ...face(0, 200, 260), keypoints: undefined });
-    const tilted = make(); FK.redact(tilted, [face(40, 235, 240)]);
+    const tilted = make(); FK.redact(tilted, [face(40, 235, 240)], { style });
     const t = changed(tilted), a = (40 * Math.PI) / 180, o = FK.faceOval(face(40, 235, 240));
     const along = (k: number, axis: "x" | "y") => axis === "x" ? t(300 + k * o.rx * Math.cos(a), 350 + k * o.rx * Math.sin(a)) : t(300 - k * o.ry * Math.sin(a), 350 + k * o.ry * Math.cos(a));
     return {
@@ -82,7 +82,7 @@ test("only the face changes: hair, background and the corners of the box stay sh
       angle45: Math.round((o45.angle * 180) / Math.PI), ratio45: +(o45.rx / o45.ry).toFixed(2), upright: [oSide.rx, oSide.ry, oSide.angle],
       tiltedInside: [along(0.95, "x"), along(-0.95, "x"), along(0.95, "y"), along(-0.95, "y")], tiltedOutside: [along(1.72, "x"), along(1.72, "y"), along(-1.72, "y")],
     };
-  });
+  }, style);
   console.log(JSON.stringify(r));
   expect(r.centre).toBeGreaterThan(3);
   expect(Math.max(...r.corners)).toBeLessThanOrEqual(1);

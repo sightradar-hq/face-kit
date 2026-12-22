@@ -126,7 +126,7 @@ By default a face gets a **soft blur in the shape of the face**: an oval turned 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `style` | `"blur"` | `"pixelate"` uses square blocks that follow the face; `"box"` is a solid box. |
+| `style` | `"blur"` | `"pixelate"` uses square blocks, cut to the shape of the face; `"box"` is a solid box. |
 | `strength` | `"strong"` | `"light"`, `"medium"` or `"strong"`: blur 0.24, 0.27 or 0.3, pixelate 4, 3.75 or 3.5 blocks. They are close together on purpose, so that every level hides the face well. Or a number: the blur's standard deviation as a share of the face's short side; smaller numbers hide people less well. |
 | `pad` | `0.2` | Reach: fully covered to `1 + pad/2` (1.1) times the face, faded out by `1 + 1.5 pad` (1.3) times. |
 | `margin` | `0` | Cover more: grows the face by this share of its size on every side. A face already gets `0.05` on a front view, up to `0.25` on a turned head or when the eye positions are unknown (`turnMargin(face)`); your margin is added to that. |
