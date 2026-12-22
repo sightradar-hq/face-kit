@@ -1,5 +1,5 @@
 export { createFaceKit, VERSION, FaceKitAssetError, FaceKitUnavailableError, hasWebGL, type FaceKit, type Capabilities, type Capability } from "./kit.js";
-export { redact } from "./redact.js";
+export { redact, faceOval, REDACT_LEVELS, type FaceOval, type RedactLevel } from "./redact.js";
 export { readMetadata, stripMetadata } from "./metadata.js";
 export { stripMetadataBytes, detectFormat, exifOrientation, webpMetadata, type ImageFormat, type LosslessResult } from "./lossless.js";
 export { similarity, isSamePerson, DEFAULT_THRESHOLD, alignFace } from "./embed.js";

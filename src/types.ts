@@ -151,17 +151,34 @@ export interface QualityResult {
 }
 
 export interface RedactOptions {
+  /** "blur" (default) is soft and face-shaped. "pixelate" uses square blocks that follow the face. "box" is a solid box. */
   style?: "blur" | "pixelate" | "box";
-  /** Grow each box by this fraction of its size on every side. Default 0.2. */
+  /**
+   * How far past the face the cover reaches. Default 0.2: fully covered to 1 + pad/2 = 1.1 times the face,
+   * faded out by 1 + 1.5 pad = 1.3 times. For the hard shapes "rect" and "ellipse", the box grows by this
+   * fraction of its size on every side.
+   */
   pad?: number;
-  /** Blur radius as a fraction of the face size (blur). Default 0.25. */
-  strength?: number;
-  /** Pixelate block count across the face (pixelate). Default 8. */
+  /** Cover more than the face: the oval, area or box grows by this fraction of its size on every side, before `pad`. Default 0. Hair and ears need about 0.25. */
+  margin?: number;
+  /**
+   * Canvas pixels per preview pixel, for the smallest blur (2.5 px) and block (4 px) on tiny faces. Default 1.
+   * When a photo is shown small and exported larger, pass export width / preview width for the export, so
+   * tiny faces look the same in both.
+   */
+  unit?: number;
+  /** "light", "medium" (default) or "strong", for blur and pixelate; all three hide the person. Or a number: the blur's standard deviation as a fraction of the face's short side, over the eyes, nose and mouth; it eases to 0.45 of that at the rim. "medium" is 0.16. Less than 0.13 may leave a person recognisable. */
+  strength?: number | "light" | "medium" | "strong";
+  /** Pixelate: blocks across the covered face. Default 5 (6 for "light", 4 for "strong"). More blocks hide less. */
   blocks?: number;
   /** Fill colour (box). Default "#000". */
   color?: string;
-  /** "ellipse" or "rect". Default "rect". */
-  shape?: "rect" | "ellipse";
+  /**
+   * "auto" (default): "face" for a Face from detect, "area" for a plain Box, "rect" for the solid box.
+   * "face": an oval turned with the head. "area": the whole box, corners included, with a soft edge.
+   * "rect" and "ellipse": hard edges, not turned.
+   */
+  shape?: "auto" | "face" | "area" | "rect" | "ellipse";
 }
 
 export interface ImageMetadata {

@@ -1,100 +1,347 @@
 import type { Box, Face, RedactOptions } from "./types.js";
-import { makeCanvas, ctx2d, shrink, type Canvas2D, type AnyCanvas } from "./image.js";
+import { makeCanvas, ctx2d, shrink, clamp, type Canvas2D, type AnyCanvas } from "./image.js";
 import { num, oneOf } from "./options.js";
 
-function padded(b: Box, pad: number, W: number, H: number): Box {
-  const x = Math.max(0, Math.floor(b.x - b.w * pad));
-  const y = Math.max(0, Math.floor(b.y - b.h * pad));
-  const x2 = Math.min(W, Math.ceil(b.x + b.w * (1 + pad)));
-  const y2 = Math.min(H, Math.ceil(b.y + b.h * (1 + pad)));
-  return { x, y, w: Math.max(0, x2 - x), h: Math.max(0, y2 - y) };
+/** Where a face is and how it is turned: centre, half width, half height (canvas px) and tilt in radians. */
+export interface FaceOval {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  angle: number;
 }
 
-let filterOk: boolean | undefined;
+export type RedactLevel = "light" | "medium" | "strong";
+
 /**
- * True when ctx.filter = "blur()" really blurs. Reading the property back is not enough: where filter
- * is not supported (Safari), assigning it only adds a plain property to the context, and the face
- * would stay fully visible. So blur a black and white edge and look at the pixels.
+ * The named strengths: blur as a share of the face's short side, and pixel blocks across the covered face.
+ * Each one is tested to hide the person from a face model; they differ in how smooth the result looks.
  */
-function canFilter(): boolean {
-  if (filterOk === undefined) {
-    filterOk = false;
-    try {
-      const src = makeCanvas(16, 16);
-      const sg = ctx2d(src, false);
-      sg.fillStyle = "#fff";
-      sg.fillRect(0, 0, 16, 16);
-      sg.fillStyle = "#000";
-      sg.fillRect(0, 0, 8, 16);
-      const out = makeCanvas(16, 16);
-      const og = ctx2d(out);
-      if ("filter" in og) {
-        (og as any).filter = "blur(4px)";
-        og.drawImage(src as CanvasImageSource, 0, 0);
-        const p = og.getImageData(6, 8, 4, 1).data; // both sides of the edge
-        filterOk = p[0] > 40 && p[12] < 215;
-      }
-    } catch {
-      filterOk = false;
+export const REDACT_LEVELS: Readonly<Record<RedactLevel, { blur: number; blocks: number }>> = Object.freeze({
+  light: { blur: 0.13, blocks: 6 },
+  medium: { blur: 0.16, blocks: 5 },
+  strong: { blur: 0.24, blocks: 4 },
+});
+
+/** Typical width / height of a face from ear to ear and brow to chin. */
+const FACE_RATIO = 0.76;
+
+/**
+ * The oval of a face, turned with the head. The tilt comes from the line between the eyes together with
+ * the line from the eyes to the mouth: on a side view the eyes are close together and say little, and the
+ * second line takes over. The detector's box is upright, so for a tilted head it is wider than the face;
+ * the oval is the one that would give this box when turned.
+ */
+export function faceOval(f: Pick<Face, "box"> & { keypoints?: Face["keypoints"] }): FaceOval {
+  const { x, y, w, h } = f.box;
+  const o: FaceOval = { cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2, angle: 0 };
+  const k = f.keypoints;
+  if (!k || k.length < 5 || !k.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) return o;
+  const [re, le, , rm, lm] = k;
+  const ex = le[0] - re[0], ey = le[1] - re[1];
+  const mx = (rm[0] + lm[0] - re[0] - le[0]) / 2, my = (rm[1] + lm[1] - re[1] - le[1]) / 2;
+  const dx = ex + my, dy = ey - mx; // the eyes-to-mouth line, turned a quarter, points along the eye line
+  if (Math.hypot(dx, dy) < 0.15 * Math.min(w, h)) return o; // the points disagree: keep it upright
+  o.angle = Math.atan2(dy, dx);
+  const c2 = Math.cos(o.angle) ** 2, s2 = 1 - c2;
+  // A turned oval's upright box obeys W²+H² = 4(rx²+ry²) at any angle, which gives the size. The box also
+  // gives the shape, but not near 45° (it is square there), so lean on the typical shape around it.
+  const q = (w * w) / (h * h);
+  const den = c2 - q * s2;
+  const solved = Math.abs(den) > 0.05 ? Math.sqrt(Math.max(0, (q * c2 - s2) / den)) : FACE_RATIO;
+  const sure = Math.cos(2 * o.angle) ** 2;
+  const r = clamp(FACE_RATIO + (solved - FACE_RATIO) * sure, 0.62, 1.1);
+  o.ry = Math.sqrt((w * w + h * h) / (4 * (1 + r * r)));
+  o.rx = r * o.ry;
+  return o;
+}
+
+/** Short side of the working copy, in cells: plenty for a blur this strong. Crowds use fewer, to stay fast. */
+const cellsFor = (faces: number) => (faces > 40 ? 22 : 40);
+
+/** Blur at the rim of a face, as a share of the blur over its features. */
+const RIM_BLUR = 0.45;
+/** Smallest blur and block, in pixels (times `unit`), so a tiny face does not stay readable. */
+const MIN_BLUR = 2.5;
+const MIN_BLOCK = 4;
+
+const smooth = (t: number) => { const v = clamp(t, 0, 1); return v * v * (3 - 2 * v); };
+
+const kernels = new Map<number, Float32Array>();
+function gaussian(exact: number): Float32Array {
+  const sigma = Math.round(exact * 20) / 20;
+  const known = kernels.get(sigma);
+  if (known) return known;
+  const r = Math.max(1, Math.ceil(sigma * 3));
+  const k = new Float32Array(2 * r + 1);
+  let sum = 0;
+  for (let i = -r; i <= r; i++) sum += k[i + r] = Math.exp(-(i * i) / (2 * sigma * sigma));
+  for (let i = 0; i < k.length; i++) k[i] /= sum;
+  if (kernels.size < 200) kernels.set(sigma, k);
+  return k;
+}
+
+/** Blur one channel plane in place, rows then columns. Outside the plane counts as 0 (the weight plane does too). */
+function blurPlane(p: Float32Array, w: number, h: number, k: Float32Array): void {
+  const r = (k.length - 1) / 2;
+  const line = new Float32Array(Math.max(w, h));
+  const pass = (n: number, start: number, step: number) => {
+    for (let i = 0; i < n; i++) {
+      let v = 0;
+      for (let j = Math.max(0, i - r); j <= Math.min(n - 1, i + r); j++) v += p[start + j * step] * k[j - i + r];
+      line[i] = v;
     }
-  }
-  return filterOk;
+    for (let i = 0; i < n; i++) p[start + i * step] = line[i];
+  };
+  for (let y = 0; y < h; y++) pass(w, y * w, 1);
+  for (let x = 0; x < w; x++) pass(h, x, w);
+}
+
+/** Blur the colours of a small copy, each cell counting by `weight`. Returns three planes. */
+function weightedBlur(px: Uint8ClampedArray, weight: Float32Array, w: number, h: number, sigma: number): Float32Array[] {
+  const kernel = gaussian(Math.max(0.6, sigma));
+  const sum = Float32Array.from(weight);
+  blurPlane(sum, w, h, kernel);
+  return [0, 1, 2].map((c) => {
+    const p = new Float32Array(w * h);
+    for (let i = 0; i < p.length; i++) p[i] = px[i * 4 + c] * weight[i];
+    blurPlane(p, w, h, kernel);
+    for (let i = 0; i < p.length; i++) p[i] /= Math.max(sum[i], 1e-6);
+    return p;
+  });
+}
+
+type Dist = (x: number, y: number) => number;
+
+/** One face or area: where to read a small copy, and how to turn it into the cover. */
+interface Job {
+  region: Box;
+  /** Size of the small copy. */
+  w: number;
+  h: number;
+  dist: Dist;
+  paint(px: Uint8ClampedArray): void;
 }
 
 /**
- * Hide faces on a canvas in place. Pure drawing: no models, works on the main thread or in a worker.
- * Accepts a canvas or its 2D context. Boxes are in canvas pixels.
+ * Blur an area with a soft edge. All of the work is arithmetic on a small copy, so the result is the same
+ * in browsers without canvas filters (Safari). `dist` is 1 on the outline of the face or area; the photo is
+ * fully replaced up to `full` and untouched from `edge` on.
+ *
+ * On a face the strong blur covers the features (eyes, nose, mouth) and takes its colour mostly from the
+ * face. Towards the outline it eases into a lighter blur of what is really there (hairline, jaw, background),
+ * so there is no patch of skin colour with a visible edge.
  */
-export function redact(target: AnyCanvas | Canvas2D, faces: (Face | Box)[], opts: RedactOptions = {}): void {
+function softBlur(px: Uint8ClampedArray, w: number, h: number, region: Box, sigma: number, isFace: boolean, dist: Dist, full: number, edge: number): void {
+  const n = w * h;
+  const d = new Float32Array(n), opaque = new Float32Array(n), skin = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    d[i] = dist(region.x + ((i % w) + 0.5) / w * region.w, region.y + (Math.floor(i / w) + 0.5) / h * region.h);
+    opaque[i] = px[i * 4 + 3] / 255;
+    skin[i] = opaque[i] * (isFace ? 1 - 0.85 * smooth((d[i] - 0.8) / 0.4) : 1);
+  }
+  const strong = weightedBlur(px, skin, w, h, sigma);
+  const light = isFace ? weightedBlur(px, opaque, w, h, sigma * RIM_BLUR) : strong;
+  for (let i = 0; i < n; i++) {
+    const rim = smooth((d[i] - 0.8) / 0.4);
+    const see = edge > full ? 1 - smooth((d[i] - full) / (edge - full)) : 1;
+    const a = see * Math.min(1, opaque[i] * 8);
+    for (let c = 0; c < 3; c++) px[i * 4 + c] = strong[c][i] + (light[c][i] - strong[c][i]) * rim;
+    px[i * 4 + 3] = a * 255;
+  }
+}
+
+/** Samples per block side. */
+const PER_BLOCK = 4;
+
+/**
+ * Average each block, calm the contrast between neighbours (it alone can give a face away), and keep the
+ * blocks that touch the area.
+ */
+function blockColours(px: Uint8ClampedArray, nx: number, ny: number, region: Box, size: number, cx: number, cy: number, dist: Dist, full: number): ImageData {
+  const out = new ImageData(nx, ny);
+  const weight = new Float32Array(nx * ny);
+  const stride = nx * PER_BLOCK;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    let r = 0, g = 0, b = 0, t = 0;
+    for (let y = 0; y < PER_BLOCK; y++) for (let x = 0; x < PER_BLOCK; x++) {
+      const p = ((j * PER_BLOCK + y) * stride + i * PER_BLOCK + x) * 4, a = px[p + 3];
+      r += px[p] * a; g += px[p + 1] * a; b += px[p + 2] * a; t += a;
+    }
+    const o = (j * nx + i) * 4;
+    if (t) { out.data[o] = r / t; out.data[o + 1] = g / t; out.data[o + 2] = b / t; }
+    weight[j * nx + i] = t / (255 * PER_BLOCK * PER_BLOCK);
+  }
+  const calm = weightedBlur(out.data, weight, nx, ny, 1);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const bx = region.x + i * size, by = region.y + j * size, k = j * nx + i;
+    let touches = dist(clamp(cx, bx, bx + size), clamp(cy, by, by + size)) <= full;
+    for (let t = 0; t <= 4 && !touches; t++) {
+      const u = (t / 4) * size;
+      touches = dist(bx + u, by) <= full || dist(bx + u, by + size) <= full || dist(bx, by + u) <= full || dist(bx + size, by + u) <= full;
+    }
+    for (let c = 0; c < 3; c++) out.data[k * 4 + c] = calm[c][k];
+    out.data[k * 4 + 3] = touches && weight[k] > 0 ? 255 : 0;
+  }
+  return out;
+}
+
+/** Read the small copies of all jobs with a single read-back from the canvas, then paint them. */
+function runJobs(g: Canvas2D, jobs: Job[]): void {
+  if (!jobs.length) return;
+  const W = Math.max(1024, ...jobs.map((j) => j.w));
+  const at: [number, number][] = [];
+  let x = 0, y = 0, row = 0;
+  for (const j of jobs) {
+    if (x + j.w > W) { x = 0; y += row; row = 0; }
+    at.push([x, y]);
+    x += j.w; row = Math.max(row, j.h);
+  }
+  const atlas = makeCanvas(W, y + row);
+  const ag = ctx2d(atlas, false);
+  ag.imageSmoothingEnabled = true;
+  ag.imageSmoothingQuality = "medium";
+  jobs.forEach((j, i) => {
+    const { region: r, w, h } = j;
+    let src = g.canvas as CanvasImageSource, sx = r.x, sy = r.y, sw = r.w, sh = r.h;
+    // A big shrink goes in halves, see shrink(); the last step lands on the shared canvas.
+    if (sw > 2 * w || sh > 2 * h) {
+      src = shrink(src, sx, sy, sw, sh, Math.min(Math.ceil(sw), 2 * w), Math.min(Math.ceil(sh), 2 * h)) as CanvasImageSource;
+      sx = sy = 0; sw = Math.min(Math.ceil(sw), 2 * w); sh = Math.min(Math.ceil(sh), 2 * h);
+    }
+    ag.drawImage(src, sx, sy, sw, sh, at[i][0], at[i][1], w, h);
+  });
+  const all = ag.getImageData(0, 0, W, y + row).data;
+  jobs.forEach((j, i) => {
+    const px = new Uint8ClampedArray(j.w * j.h * 4);
+    for (let q = 0; q < j.h; q++) {
+      const o = ((at[i][1] + q) * W + at[i][0]) * 4;
+      px.set(all.subarray(o, o + j.w * 4), q * j.w * 4);
+    }
+    // A browser that runs out of canvas memory draws nothing and says nothing. Never take that for a cover.
+    if (px.every((v, k) => k % 4 !== 3 || v === 0) && hasPixels(g, j.region)) throw new Error("face-kit: redact could not read the photo, so a face is not covered");
+    j.paint(px);
+  });
+}
+
+function hasPixels(g: Canvas2D, r: Box): boolean {
+  const x = Math.max(0, Math.floor(r.x)), y = Math.max(0, Math.floor(r.y));
+  const w = Math.min(g.canvas.width, Math.ceil(r.x + r.w)) - x, h = Math.min(g.canvas.height, Math.ceil(r.y + r.h)) - y;
+  return w > 0 && h > 0 && g.getImageData(x, y, w, h).data.some((v, i) => i % 4 === 3 && v > 0);
+}
+
+/**
+ * Hide faces on a canvas in place, synchronously. Pure drawing: no models, works on the page or in a worker.
+ * Accepts a canvas or its 2D context. Boxes are in canvas pixels.
+ *
+ * A Face (from detect), or { box } with or without keypoints, gets a soft oval that follows the face and its
+ * tilt. A plain Box, such as an area somebody drew by hand, is covered all the way to its corners, with a
+ * soft edge around it.
+ *
+ * Throws when a face cannot be covered (a box that is not a real box, a canvas that cannot be read) instead
+ * of skipping it. A box that lies fully outside the canvas needs no cover.
+ */
+export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; keypoints?: Face["keypoints"] } | Box)[], opts: RedactOptions = {}): void {
   const g: Canvas2D = "getContext" in target ? ctx2d(target as AnyCanvas, false) : (target as Canvas2D);
   const W = g.canvas.width, H = g.canvas.height;
   const style = oneOf("style", opts.style, ["blur", "pixelate", "box"] as const, "blur");
-  const shape = oneOf("shape", opts.shape, ["rect", "ellipse"] as const, "rect");
+  const wanted = oneOf("shape", opts.shape, ["auto", "face", "area", "rect", "ellipse"] as const, "auto");
   const pad = num("pad", opts.pad, 0.2, 0, 2);
-  const strength = num("strength", opts.strength, 0.25, 0.01, 2);
-  const blocksOpt = num("blocks", opts.blocks, 8, 2, 256);
-  for (const f of faces) {
-    const b = padded("box" in f ? f.box : f, pad, W, H);
-    if (b.w < 1 || b.h < 1) continue;
+  const margin = num("margin", opts.margin, 0, 0, 5);
+  const unit = num("unit", opts.unit, 1, 0.01, 1000);
+  const level = typeof opts.strength === "string" && opts.strength in REDACT_LEVELS ? REDACT_LEVELS[opts.strength as RedactLevel] : undefined;
+  const strength = level?.blur ?? num("strength", opts.strength, REDACT_LEVELS.medium.blur, 0.01, 2);
+  const blocks = num("blocks", opts.blocks, (level ?? REDACT_LEVELS.medium).blocks, 2, 256);
+  // Check everything before drawing anything.
+  faces.forEach((f, i) => {
+    const b = f && ("box" in f ? f.box : f);
+    if (!b || ![b.x, b.y, b.w, b.h].every(Number.isFinite) || b.w <= 0 || b.h <= 0) {
+      throw new TypeError(`face-kit: redact cannot cover face ${i}: its box is ${JSON.stringify(b)}`);
+    }
+  });
+  const cells = cellsFor(faces.length);
+
+  const draw = (fn: () => void) => {
     g.save();
-    if (shape === "ellipse") {
+    // Whatever the app drew with before must not move or thin out the cover: boxes are in canvas pixels.
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = "source-over";
+    g.shadowColor = "transparent";
+    if ("filter" in g) (g as any).filter = "none";
+    try { fn(); } finally { g.restore(); }
+  };
+
+  // Faces that overlap must not read each other's uncovered pixels: they go one round after another.
+  let round: Job[] = [];
+  const flush = () => { runJobs(g, round); round = []; };
+  const add = (j: Job) => {
+    const r = j.region;
+    if (round.some(({ region: o }) => r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h)) flush();
+    round.push(j);
+  };
+
+  for (const f of faces) {
+    const face = "box" in f ? f : { box: f };
+    const b = face.box;
+    const shape = wanted !== "auto" ? wanted : style === "box" ? "rect" : "box" in f ? "face" : "area";
+    const o: FaceOval = shape === "face" ? faceOval(face) : { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2, angle: 0 };
+    // Strength follows the face, not the margin. A long thin area (a name, a number plate) is hidden by its
+    // length: its short side is only as tall as the letters.
+    const short = 2 * (shape === "area" ? Math.max(Math.min(o.rx, o.ry), Math.max(o.rx, o.ry) / 3) : Math.min(o.rx, o.ry));
+    o.rx *= 1 + 2 * margin;
+    o.ry *= 1 + 2 * margin;
+    const cos = Math.cos(o.angle), sin = Math.sin(o.angle);
+    // How far the cover reaches, in face sizes: full, then faded out. Hard shapes have no fade.
+    const hard = shape === "rect" || shape === "ellipse";
+    const full = hard ? 1 + 2 * pad : shape === "face" ? 1 + 0.5 * pad : 1;
+    const edge = hard ? full : shape === "face" ? 1 + 1.5 * pad : 1 + Math.max(0.05, pad);
+    const square = shape === "rect" || shape === "area";
+    const dist: Dist = (x, y) => {
+      const u = ((x - o.cx) * cos + (y - o.cy) * sin) / o.rx, v = ((y - o.cy) * cos - (x - o.cx) * sin) / o.ry;
+      if (!square) return Math.hypot(u, v);
+      // Rounded only outside the box: 1 on its outline, corners included.
+      const p = Math.max(Math.abs(u) - 1, 0), q = Math.max(Math.abs(v) - 1, 0);
+      return p || q ? 1 + Math.hypot(p, q) : Math.max(Math.abs(u), Math.abs(v));
+    };
+    const reach = (r: number) => square ? { x: o.rx * r, y: o.ry * r }
+      : { x: r * Math.hypot(o.rx * cos, o.ry * sin), y: r * Math.hypot(o.rx * sin, o.ry * cos) };
+    const half = reach(edge);
+    const x = Math.max(0, Math.floor(o.cx - half.x)), y = Math.max(0, Math.floor(o.cy - half.y));
+    const region: Box = { x, y, w: Math.min(W, Math.ceil(o.cx + half.x)) - x, h: Math.min(H, Math.ceil(o.cy + half.y)) - y };
+    if (region.w < 1 || region.h < 1) continue; // outside the canvas
+    const outline = () => {
       g.beginPath();
-      g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2);
-      g.clip();
-    }
+      if (square) g.rect(o.cx - o.rx * full, o.cy - o.ry * full, 2 * o.rx * full, 2 * o.ry * full);
+      else g.ellipse(o.cx, o.cy, o.rx * full, o.ry * full, o.angle, 0, Math.PI * 2);
+    };
     if (style === "box") {
-      g.fillStyle = opts.color ?? "#000";
-      g.fillRect(b.x, b.y, b.w, b.h);
+      draw(() => { g.fillStyle = opts.color ?? "#000"; outline(); g.fill(); });
     } else if (style === "pixelate") {
-      const blocks = Math.round(blocksOpt);
-      const bw = blocks, bh = Math.max(2, Math.round((blocks * b.h) / b.w));
-      const small = shrink(g.canvas as CanvasImageSource, b.x, b.y, b.w, b.h, bw, bh);
-      g.imageSmoothingEnabled = false;
-      g.drawImage(small as CanvasImageSource, 0, 0, bw, bh, b.x, b.y, b.w, b.h);
+      const s = Math.max(2, Math.round(Math.max(MIN_BLOCK * unit, (short * (1 + 1.5 * pad)) / blocks)));
+      const cover = reach(full);
+      const nx = 2 * Math.ceil(cover.x / s) + 1, ny = 2 * Math.ceil(cover.y / s) + 1;
+      const grid: Box = { x: Math.round(o.cx - (nx * s) / 2), y: Math.round(o.cy - (ny * s) / 2), w: nx * s, h: ny * s };
+      add({ region: grid, w: nx * PER_BLOCK, h: ny * PER_BLOCK, dist, paint: (px) => draw(() => {
+        const small = makeCanvas(nx, ny);
+        ctx2d(small, false).putImageData(blockColours(px, nx, ny, grid, s, o.cx, o.cy, dist, full), 0, 0);
+        if (hard) { outline(); g.clip(); }
+        g.imageSmoothingEnabled = false;
+        g.drawImage(small as CanvasImageSource, 0, 0, nx, ny, grid.x, grid.y, grid.w, grid.h);
+      }) });
     } else {
-      const radius = Math.max(4, Math.min(b.w, b.h) * strength);
-      // Copy the region with a margin first, so the blur keeps the real colours around the box.
-      const m = Math.ceil(radius * 2);
-      const sx = Math.max(0, b.x - m), sy = Math.max(0, b.y - m);
-      const sw = Math.min(W, b.x + b.w + m) - sx, sh = Math.min(H, b.y + b.h + m) - sy;
-      let copy: AnyCanvas | undefined;
-      if (canFilter()) {
-        copy = makeCanvas(sw, sh);
-        const cg = ctx2d(copy, false);
-        (cg as any).filter = `blur(${radius}px)`;
-        cg.drawImage(g.canvas as CanvasImageSource, sx, sy, sw, sh, 0, 0, sw, sh);
-      }
-      // Always replace the face with a few averaged samples, scaled back up smoothly. This alone hides it
-      // (engines without ctx.filter stop here), and it means nothing of the original shows through where
-      // the blurred copy is part transparent, at the edges of the photo.
-      const k = Math.max(2, Math.round(radius / 2));
-      const dw = Math.max(1, Math.round(b.w / k)), dh = Math.max(1, Math.round(b.h / k));
-      const small = shrink(g.canvas as CanvasImageSource, b.x, b.y, b.w, b.h, dw, dh);
-      g.imageSmoothingEnabled = true;
-      g.imageSmoothingQuality = "high";
-      g.drawImage(small as CanvasImageSource, 0, 0, dw, dh, b.x, b.y, b.w, b.h);
-      if (copy) g.drawImage(copy as CanvasImageSource, b.x - sx, b.y - sy, b.w, b.h, b.x, b.y, b.w, b.h);
+      const k = Math.min(1, cells / short);
+      const w = Math.max(2, Math.round(region.w * k)), h = Math.max(2, Math.round(region.h * k));
+      add({ region, w, h, dist, paint: (px) => draw(() => {
+        softBlur(px, w, h, region, Math.max(MIN_BLUR * unit, short * strength) * k, shape === "face", dist, full, edge);
+        const small = makeCanvas(w, h);
+        ctx2d(small, false).putImageData(new ImageData(px as any, w, h), 0, 0);
+        if (hard) { outline(); g.clip(); }
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = "high";
+        g.drawImage(small as CanvasImageSource, 0, 0, w, h, region.x, region.y, region.w, region.h);
+      }) });
     }
-    g.restore();
   }
+  flush();
 }

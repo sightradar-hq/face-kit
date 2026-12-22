@@ -63,7 +63,7 @@ One 4000x3000 (12 MP) JPEG with 20 faces, median of 5 runs after one warm-up.
 | `landmarks`, one face (800 px photo) | 18 ms |
 | `embed`, one face | 166 ms |
 | `quality`, 800 px selfie | 60 ms |
-| `redact` blur, 20 faces on the 12 MP canvas | 196 ms (0.1.5; it also hides the face in browsers without canvas filters) |
+| `redact` blur, 20 faces on the 12 MP canvas | 196 ms (0.1.5; not measured again for the softer blur of 0.1.7) |
 | `stripMetadata`, 12 MP JPEG, lossless (default) | 3 ms |
 | `stripMetadata`, 12 MP JPEG, re-encode (`lossless: false`) | 76–83 ms |
 | Load models (`createFaceKit` with detect) | 313 ms (local server) |

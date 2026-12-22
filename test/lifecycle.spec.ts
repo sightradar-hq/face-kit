@@ -25,7 +25,7 @@ test("creating and disposing kits many times does not take away the page's own W
     own.addEventListener("webglcontextlost", () => (lost = true));
     const bmp = await H.load("/test/fixtures/face-a.webp");
     const counts: number[] = [];
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 40; i++) {
       const kit = await FK.createFaceKit({ assetsBase: ASSETS });
       counts.push((await kit.detect(bmp, { tiles: false })).length);
       kit.dispose();

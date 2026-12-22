@@ -51,24 +51,43 @@ function loadVision(assetsBase: string) {
   return vision;
 }
 
-function canvasOpt() {
-  return typeof OffscreenCanvas !== "undefined" ? { canvas: new OffscreenCanvas(1, 1) as any } : {};
+/** Our own canvas for a task, so its WebGL context can be given back when the task closes. */
+function taskCanvas(): OffscreenCanvas | undefined {
+  return typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : undefined;
+}
+
+/**
+ * MediaPipe leaves its WebGL context to the garbage collector. Browsers allow about 16 and then drop the
+ * page's oldest one, so an app that opens and disposes kits could lose its own 3D view. Free it on close.
+ */
+function freeing<T extends { close(): void }>(task: T, canvas: OffscreenCanvas | undefined): T {
+  const close = task.close.bind(task);
+  task.close = () => {
+    close();
+    if (!canvas) return;
+    const gl = (canvas.getContext("webgl2") ?? canvas.getContext("webgl")) as WebGLRenderingContext | null;
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+  return task;
 }
 
 export async function createBlazeFace(assetsBase: string): Promise<FaceDetector> {
   const model = await fetchAsset(assetsBase + "models/blaze_face_full_range.tflite");
-  return createTask(assetsBase, (mp, fileset) => mp.FaceDetector.createFromOptions(fileset, {
+  const canvas = taskCanvas();
+  const task = await createTask(assetsBase, (mp, fileset) => mp.FaceDetector.createFromOptions(fileset, {
     baseOptions: { modelAssetBuffer: model, delegate: "CPU" },
     runningMode: "IMAGE",
     minDetectionConfidence: 0.5,
     minSuppressionThreshold: 0.3,
-    ...canvasOpt(),
+    ...(canvas ? { canvas: canvas as any } : {}),
   }));
+  return freeing(task, canvas);
 }
 
 export async function createLandmarker(assetsBase: string): Promise<FaceLandmarker> {
   const model = await fetchAsset(assetsBase + "models/face_landmarker.task");
-  return createTask(assetsBase, (mp, fileset) => mp.FaceLandmarker.createFromOptions(fileset, {
+  const canvas = taskCanvas();
+  const task = await createTask(assetsBase, (mp, fileset) => mp.FaceLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetBuffer: model, delegate: "CPU" },
     runningMode: "IMAGE",
     numFaces: 1,
@@ -76,8 +95,9 @@ export async function createLandmarker(assetsBase: string): Promise<FaceLandmark
     outputFacialTransformationMatrixes: true,
     minFaceDetectionConfidence: 0.4,
     minFacePresenceConfidence: 0.4,
-    ...canvasOpt(),
+    ...(canvas ? { canvas: canvas as any } : {}),
   }));
+  return freeing(task, canvas);
 }
 
 /** BlazeFace full-range on a downscaled copy. Mouth corners are estimated from the mouth centre. */
