@@ -10,7 +10,7 @@
  */
 import type { DetectOptions, QualityResult, QualityThresholds } from "./types.js";
 import { num } from "./options.js";
-import { tooDark } from "./quality.js";
+import { SIDEWAYS, tooDark } from "./quality.js";
 
 /** Same fields as face-capture's Thresholds. */
 export interface CaptureThresholds {
@@ -29,17 +29,17 @@ export interface CaptureThresholds {
 }
 
 export const CAPTURE_DEFAULTS: Readonly<CaptureThresholds> = Object.freeze({
-  minFacePx: 112,
+  minFacePx: 80,
   maxFaceRatio: 0.85,
-  minSharpness: 40,
+  minSharpness: 15,
   minBrightness: 70,
   minSceneWhite: 140,
   minHighlight: 60,
   maxBrightness: 200,
   maxClipped: 0.2,
   maxYaw: 20,
-  maxPitch: 20,
-  maxRoll: 15,
+  maxPitch: 25,
+  maxRoll: 25,
   maxEyeBlink: 0.5,
 });
 
@@ -145,9 +145,11 @@ export function toCaptureReport(q: QualityResult, t: CaptureThresholds): Capture
   const yaw = Number.isFinite(c.yaw) ? c.yaw : 90, pitch = Number.isFinite(c.pitch) ? c.pitch : 0, roll = Number.isFinite(c.roll) ? c.roll : 0;
   const noPose = q.unavailable?.includes("yaw");
   const poseOk = noPose || Math.abs(yaw) <= t.maxYaw && Math.abs(pitch) <= t.maxPitch && Math.abs(roll) <= t.maxRoll;
-  const tip = Math.abs(yaw) > t.maxYaw ? "Head turned. Look straight at the camera."
+  const sideways = Math.abs(roll) > SIDEWAYS && Math.abs(roll) > t.maxRoll;
+  const tip = sideways ? "The photo is on its side. Turn it so the head is upright."
+    : Math.abs(yaw) > t.maxYaw ? "Head turned. Look straight at the camera."
     : Math.abs(pitch) > t.maxPitch ? "Chin up or down. Keep the camera at eye level and look straight ahead." : "Head tilted. Keep your head level.";
-  const short = Math.abs(yaw) > t.maxYaw ? "Look straight at the camera" : Math.abs(pitch) > t.maxPitch ? "Keep your chin level" : "Keep your head level";
+  const short = sideways ? "Hold the camera upright" : Math.abs(yaw) > t.maxYaw ? "Look straight at the camera" : Math.abs(pitch) > t.maxPitch ? "Keep your chin level" : "Keep your head level";
   if (noPose) checks.push({ id: "pose", label: LABELS.pose, passed: true, skipped: true, value: "not available in this browser" });
   else add("pose", poseOk, `yaw ${r(yaw)}°, pitch ${r(pitch)}°, roll ${r(roll)}°`, tip, short);
   const closed = Math.max(q.eyeBlinkLeft, q.eyeBlinkRight);

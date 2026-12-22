@@ -1,20 +1,20 @@
-import type { Face, LandmarksResult, QualityChecks, QualityResult, QualityThresholds } from "./types.js";
+import type { Box, Face, LandmarksResult, QualityChecks, QualityResult, QualityThresholds } from "./types.js";
 import { type Source, areaAverage, ctx2d, shrink } from "./image.js";
 import { num } from "./options.js";
 
 export const DEFAULT_QUALITY: QualityThresholds = {
   faceCount: 1,
-  minFacePx: 120,
+  minFacePx: 80,
   maxFaceRatio: 0.85,
-  minSharpness: 40,
+  minSharpness: 15,
   minBrightness: 70,
   minSceneWhite: 140,
   minHighlight: 60,
   maxClippedLow: 0.2,
   maxBrightness: 210,
   maxYaw: 20,
-  maxPitch: 20,
-  maxRoll: 15,
+  maxPitch: 25,
+  maxRoll: 25,
   maxBlink: 0.5,
 };
 
@@ -95,35 +95,42 @@ function percentile(g: Float32Array, p: number): number {
 }
 
 /**
- * Light and sharpness of the face. Sharpness is measured on a 128 px wide crop of the face box.
+ * The box the size, light and sharpness limits are about: around the face's landmarks, from forehead to chin.
+ * Without landmarks (no WebGL) it is the detector's box, which is close to it.
+ */
+export function measuredBox(face: Face, lm: LandmarksResult | null): Box {
+  if (!lm) return face.box;
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const [x, y] of lm.points) { x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y); }
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+/**
+ * Light and sharpness of the face. Sharpness is measured on a 128 px crop of the inner face.
  * It is the Laplacian variance after the crop is normalised to a fixed contrast
  * (standard deviation 40), so a dark but sharp face fails only the light check.
  */
-export function faceStats(s: Source, face: Face): FaceStats {
-  const { x, y, w, h } = face.box;
-  const W = SIDE;
-  const H = Math.max(8, Math.round((SIDE * h) / Math.max(1, w)));
-  const g = lumaOf(s, x, y, w, h, W, H);
-  let sum = 0;
-  for (const v of g) sum += v;
-  const mean = sum / g.length;
-  let v2 = 0;
-  for (const v of g) v2 += (v - mean) ** 2;
-  const std = Math.sqrt(v2 / g.length);
-  // Below a std of 8 there is too little detail to normalise without amplifying noise.
-  const norm = 40 / Math.max(std, 8);
-  for (let i = 0; i < g.length; i++) g[i] = (g[i] - mean) * norm;
-  // Light: the same region and sizes as sightradar-face-capture, so both give the same verdict.
+export function faceStats(s: Source, box: Box): FaceStats {
+  const { x, y, w, h } = box;
+  // Light and sharpness on the inner face (eyes to mouth), without hair and background: the same region
+  // and size as sightradar-face-capture, so both give the same verdict.
   const inner = lumaOf(s, x + w * 0.15, y + h * 0.2, w * 0.7, h * 0.7, SIDE, SIDE);
-  let light = 0, hi = 0, lo = 0;
+  let sum = 0;
+  for (const v of inner) sum += v;
+  const mean = sum / inner.length;
+  let v2 = 0;
+  for (const v of inner) v2 += (v - mean) ** 2;
+  // Below a std of 8 there is too little detail to normalise without amplifying noise.
+  const norm = 40 / Math.max(Math.sqrt(v2 / inner.length), 8);
+  const g = inner.map((v) => (v - mean) * norm);
+  let hi = 0, lo = 0;
   for (const v of inner) {
-    light += v;
     if (v >= 250) hi++;
     else if (v <= 8) lo++;
   }
   return {
-    sharpness: laplacianVariance(g, W, H),
-    brightness: light / inner.length,
+    sharpness: laplacianVariance(g, SIDE, SIDE),
+    brightness: mean,
     highlight: percentile(inner, 0.95),
     sceneWhite: percentile(lumaOf(s, 0, 0, s.width, s.height, SIDE, SIDE), 0.99),
     clippedHigh: hi / inner.length,
@@ -143,6 +150,9 @@ export function tooDark(
   return (f.brightness < t.minBrightness && f.sceneWhite < t.minSceneWhite) || f.highlight < t.minHighlight || f.clippedLow > t.maxClippedLow;
 }
 
+/** Past this tilt, in degrees, it is the photo that is turned, not the head. */
+export const SIDEWAYS = 60;
+
 const TIPS: Record<string, string> = {
   faceCount0: "No face found. Face the camera in good light.",
   faceCountN: "More than one face is in the photo. Make sure only you are in the frame.",
@@ -154,6 +164,7 @@ const TIPS: Record<string, string> = {
   brightnessHigh: "Too bright. Move out of direct light.",
   yaw: "Turn your head to face the camera.",
   pitch: "Keep your head level, not tilted up or down.",
+  sideways: "The photo is on its side. Turn it so the head is upright.",
   roll: "Hold your head straight, not tilted to the side.",
   eyesOpen: "Keep your eyes open.",
 };
@@ -176,12 +187,13 @@ export function scoreQuality(
   size: { width: number; height: number },
   landmarksUnavailable = false,
 ): QualityResult {
+  const box = face ? measuredBox(face, lm) : { x: 0, y: 0, w: 0, h: 0 };
   const frame = face ? frameCheck(face, size.width, size.height, t.maxFaceRatio) : "ok";
   const blinkL = lm?.blendshapes?.eyeBlinkLeft ?? 0;
   const blinkR = lm?.blendshapes?.eyeBlinkRight ?? 0;
   const checks: QualityChecks = {
     faceCount: faces.length,
-    faceSizePx: face ? Math.round(Math.min(face.box.w, face.box.h)) : 0,
+    faceSizePx: face ? Math.round(Math.min(box.w, box.h)) : 0,
     inFrame: !!face && frame === "ok",
     sharpness: stats ? Math.round(stats.sharpness * 10) / 10 : 0,
     brightness: stats ? Math.round(stats.brightness) : 0,
@@ -208,7 +220,7 @@ export function scoreQuality(
     } else {
       if (Math.abs(checks.yaw) > t.maxYaw) fail("yaw", TIPS.yaw);
       if (Math.abs(checks.pitch) > t.maxPitch) fail("pitch", TIPS.pitch);
-      if (Math.abs(checks.roll) > t.maxRoll) fail("roll", TIPS.roll);
+      if (Math.abs(checks.roll) > t.maxRoll) fail("roll", Math.abs(checks.roll) > SIDEWAYS ? TIPS.sideways : TIPS.roll);
       if (!checks.eyesOpen) fail("eyesOpen", TIPS.eyesOpen);
     }
   }

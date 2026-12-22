@@ -8,7 +8,7 @@ import { detectYunet, planRegions } from "./yunet.js";
 import { nms } from "./nms.js";
 import { createBlazeFace, createLandmarker, detectBlazeFace, runLandmarks } from "./mediapipe.js";
 import { alignFace, runSFace, similarity, DEFAULT_THRESHOLD } from "./embed.js";
-import { faceStats, qualityThresholds, scoreQuality } from "./quality.js";
+import { faceStats, measuredBox, qualityThresholds, scoreQuality } from "./quality.js";
 import { installNetworkGuard } from "./guard.js";
 import { num, bool, oneOf } from "./options.js";
 import { resolveBase } from "./assets.js";
@@ -234,7 +234,6 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
         // Count only faces that are clearly in the shot: at least 35% of the main face's width.
         // Small faces far in the background do not fail a selfie.
         const inFrame = face ? faces.filter((f) => f.box.w >= face.box.w * 0.35) : faces;
-        const stats = face ? faceStats(s, face) : undefined;
         let lm = null;
         let lmMissing = false;
         if (face) {
@@ -243,6 +242,7 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
             try { lm = tryLandmarks(l, s, face); } catch { lmMissing = true; }
           } else lmMissing = true;
         }
+        const stats = face ? faceStats(s, measuredBox(face, lm)) : undefined;
         return scoreQuality(inFrame, face, stats, lm, t, { width: s.width, height: s.height }, lmMissing);
       }),
     embed: (img, face) =>
