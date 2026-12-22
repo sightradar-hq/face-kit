@@ -81,7 +81,8 @@ function lumaOf(s: Source, x: number, y: number, rw: number, rh: number, w: numb
   // The shrink must be the same in every browser: drawImage picks single pixels in Firefox
   // and WebKit, which reads as false sharpness (about 3x higher than Chromium for the same photo).
   const k = Math.min(1, 1024 / Math.max(rw, rh));
-  const cw = Math.max(1, Math.round(rw * k)), ch = Math.max(1, Math.round(rh * k));
+  // A region smaller than the result is enlarged smoothly first: repeated pixels would read as sharp edges.
+  const cw = Math.max(w, Math.round(rw * k)), ch = Math.max(h, Math.round(rh * k));
   const px = areaAverage(ctx2d(shrink(s.src, x, y, rw, rh, cw, ch, "#fff")).getImageData(0, 0, cw, ch).data, cw, ch, w, h);
   const g = new Float32Array(w * h);
   for (let i = 0, j = 0; i < g.length; i++, j += 3) g[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
@@ -148,6 +149,16 @@ export function tooDark(
   t: { minBrightness: number; minSceneWhite: number; minHighlight: number; maxClippedLow: number },
 ): boolean {
   return (f.brightness < t.minBrightness && f.sceneWhite < t.minSceneWhite) || f.highlight < t.minHighlight || f.clippedLow > t.maxClippedLow;
+}
+
+/**
+ * A face found by its landmarks alone. The detectors only know faces that are roughly upright, so a photo on
+ * its side looks empty to them; the landmark model still sees it. Only used for strongly turned faces.
+ */
+export function faceFromLandmarks(lm: LandmarksResult): Face | undefined {
+  if (!(Math.abs(lm.pose.roll) > 45) || lm.points.length < 478) return undefined;
+  const p = (i: number): [number, number] => [lm.points[i][0], lm.points[i][1]];
+  return { box: measuredBox({ box: { x: 0, y: 0, w: 0, h: 0 } } as Face, lm), score: 0.5, keypoints: [p(468), p(473), p(1), p(61), p(291)], source: "blazeface" };
 }
 
 /** Past this tilt, in degrees, it is the photo that is turned, not the head. */

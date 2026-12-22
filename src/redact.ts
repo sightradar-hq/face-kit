@@ -13,15 +13,25 @@ export interface FaceOval {
 
 export type RedactLevel = "light" | "medium" | "strong";
 
-/**
- * The named strengths: blur as a share of the face's short side, and pixel blocks across the covered face.
- * Each one is tested to hide the person from a face model; they differ in how smooth the result looks.
- */
+/** The named strengths: blur as a share of the face's short side, and pixel blocks across the covered face. "strong" is the default. */
 export const REDACT_LEVELS: Readonly<Record<RedactLevel, { blur: number; blocks: number }>> = Object.freeze({
-  light: { blur: 0.13, blocks: 6 },
-  medium: { blur: 0.16, blocks: 5 },
-  strong: { blur: 0.24, blocks: 4 },
+  light: { blur: 0.24, blocks: 4 },
+  medium: { blur: 0.27, blocks: 3.75 },
+  strong: { blur: 0.3, blocks: 3.5 },
 });
+
+/**
+ * How much more than the face to cover, as a share of the box on every side. On a turned head the ear, beard
+ * and hairline come into view, so the margin grows from 0.05 on a front view to 0.25 on a turned head. The
+ * sign of a turn is that the eyes come closer together.
+ * Without eye positions the turn is unknown, and the larger margin is used.
+ */
+export function turnMargin(f: Pick<Face, "box"> & { keypoints?: Face["keypoints"] }): number {
+  const k = f.keypoints;
+  if (!k || k.length < 2) return 0.25;
+  const gap = Math.hypot(k[1][0] - k[0][0], k[1][1] - k[0][1]) / Math.min(f.box.w, f.box.h);
+  return Number.isFinite(gap) ? 0.05 + 0.2 * clamp((0.42 - gap) / 0.1, 0, 1) : 0.25;
+}
 
 /** Typical width / height of a face from ear to ear and brow to chin. */
 const FACE_RATIO = 0.76;
@@ -57,10 +67,8 @@ export function faceOval(f: Pick<Face, "box"> & { keypoints?: Face["keypoints"] 
 }
 
 /** Short side of the working copy, in cells: plenty for a blur this strong. Crowds use fewer, to stay fast. */
-const cellsFor = (faces: number) => (faces > 40 ? 22 : 40);
+const cellsFor = (faces: number) => (faces > 40 ? 16 : 32);
 
-/** Blur at the rim of a face, as a share of the blur over its features. */
-const RIM_BLUR = 0.45;
 /** Smallest blur and block, in pixels (times `unit`), so a tiny face does not stay readable. */
 const MIN_BLUR = 2.5;
 const MIN_BLOCK = 4;
@@ -128,9 +136,9 @@ interface Job {
  * in browsers without canvas filters (Safari). `dist` is 1 on the outline of the face or area; the photo is
  * fully replaced up to `full` and untouched from `edge` on.
  *
- * On a face the strong blur covers the features (eyes, nose, mouth) and takes its colour mostly from the
- * face. Towards the outline it eases into a lighter blur of what is really there (hairline, jaw, background),
- * so there is no patch of skin colour with a visible edge.
+ * The blur is equally strong all over. On a face the middle takes its colour mostly from the face; towards
+ * the outline it eases into the colours that are really there (hair, neck, background), so there is no patch
+ * of skin colour with a visible edge.
  */
 function softBlur(px: Uint8ClampedArray, w: number, h: number, region: Box, sigma: number, isFace: boolean, dist: Dist, full: number, edge: number): void {
   const n = w * h;
@@ -141,12 +149,12 @@ function softBlur(px: Uint8ClampedArray, w: number, h: number, region: Box, sigm
     skin[i] = opaque[i] * (isFace ? 1 - 0.85 * smooth((d[i] - 0.8) / 0.4) : 1);
   }
   const strong = weightedBlur(px, skin, w, h, sigma);
-  const light = isFace ? weightedBlur(px, opaque, w, h, sigma * RIM_BLUR) : strong;
+  const around = isFace ? weightedBlur(px, opaque, w, h, sigma) : strong;
   for (let i = 0; i < n; i++) {
     const rim = smooth((d[i] - 0.8) / 0.4);
     const see = edge > full ? 1 - smooth((d[i] - full) / (edge - full)) : 1;
     const a = see * Math.min(1, opaque[i] * 8);
-    for (let c = 0; c < 3; c++) px[i * 4 + c] = strong[c][i] + (light[c][i] - strong[c][i]) * rim;
+    for (let c = 0; c < 3; c++) px[i * 4 + c] = strong[c][i] + (around[c][i] - strong[c][i]) * rim;
     px[i * 4 + 3] = a * 255;
   }
 }
@@ -235,7 +243,7 @@ function hasPixels(g: Canvas2D, r: Box): boolean {
  * Accepts a canvas or its 2D context. Boxes are in canvas pixels.
  *
  * A Face (from detect), or { box } with or without keypoints, gets a soft oval that follows the face and its
- * tilt. A plain Box, such as an area somebody drew by hand, is covered all the way to its corners, with a
+ * tilt, and reaches further on a turned head (see turnMargin). A plain Box, such as an area somebody drew by hand, is covered all the way to its corners, with a
  * soft edge around it.
  *
  * Throws when a face cannot be covered (a box that is not a real box, a canvas that cannot be read) instead
@@ -250,8 +258,8 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; 
   const margin = num("margin", opts.margin, 0, 0, 5);
   const unit = num("unit", opts.unit, 1, 0.01, 1000);
   const level = typeof opts.strength === "string" && opts.strength in REDACT_LEVELS ? REDACT_LEVELS[opts.strength as RedactLevel] : undefined;
-  const strength = level?.blur ?? num("strength", opts.strength, REDACT_LEVELS.medium.blur, 0.01, 2);
-  const blocks = num("blocks", opts.blocks, (level ?? REDACT_LEVELS.medium).blocks, 2, 256);
+  const strength = level?.blur ?? num("strength", opts.strength, REDACT_LEVELS.strong.blur, 0.01, 2);
+  const blocks = num("blocks", opts.blocks, (level ?? REDACT_LEVELS.strong).blocks, 2, 256);
   // Check everything before drawing anything.
   faces.forEach((f, i) => {
     const b = f && ("box" in f ? f.box : f);
@@ -272,13 +280,14 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; 
     try { fn(); } finally { g.restore(); }
   };
 
-  // Faces that overlap must not read each other's uncovered pixels: they go one round after another.
-  let round: Job[] = [];
-  const flush = () => { runJobs(g, round); round = []; };
+  // Faces that overlap must not read each other's uncovered pixels, so they go in different rounds. All of
+  // a round is read at once, and each face takes the first round without a neighbour in it.
+  const rounds: Job[][] = [];
   const add = (j: Job) => {
     const r = j.region;
-    if (round.some(({ region: o }) => r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h)) flush();
-    round.push(j);
+    const free = rounds.find((round) => !round.some(({ region: o }) => r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h));
+    if (free) free.push(j);
+    else rounds.push([j]);
   };
 
   for (const f of faces) {
@@ -289,8 +298,9 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; 
     // Strength follows the face, not the margin. A long thin area (a name, a number plate) is hidden by its
     // length: its short side is only as tall as the letters.
     const short = 2 * (shape === "area" ? Math.max(Math.min(o.rx, o.ry), Math.max(o.rx, o.ry) / 3) : Math.min(o.rx, o.ry));
-    o.rx *= 1 + 2 * margin;
-    o.ry *= 1 + 2 * margin;
+    const grow = 1 + 2 * (margin + (shape === "face" ? turnMargin(face) : 0));
+    o.rx *= grow;
+    o.ry *= grow;
     const cos = Math.cos(o.angle), sin = Math.sin(o.angle);
     // How far the cover reaches, in face sizes: full, then faded out. Hard shapes have no fade.
     const hard = shape === "rect" || shape === "ellipse";
@@ -343,5 +353,5 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; 
       }) });
     }
   }
-  flush();
+  for (const round of rounds) runJobs(g, round);
 }

@@ -8,7 +8,7 @@ import { detectYunet, planRegions } from "./yunet.js";
 import { nms } from "./nms.js";
 import { createBlazeFace, createLandmarker, detectBlazeFace, runLandmarks } from "./mediapipe.js";
 import { alignFace, runSFace, similarity, DEFAULT_THRESHOLD } from "./embed.js";
-import { faceStats, measuredBox, qualityThresholds, scoreQuality } from "./quality.js";
+import { faceFromLandmarks, faceStats, measuredBox, qualityThresholds, scoreQuality } from "./quality.js";
 import { installNetworkGuard } from "./guard.js";
 import { num, bool, oneOf } from "./options.js";
 import { resolveBase } from "./assets.js";
@@ -64,7 +64,7 @@ function probeWebGL(): boolean {
 }
 
 /** Library version. */
-export const VERSION = "0.1.7";
+export const VERSION = "0.1.8";
 
 export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceKit> {
   const assetsBase = resolveBase(options.assetsBase);
@@ -230,13 +230,22 @@ export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceK
       withSource(img, async (s) => {
         const t = qualityThresholds(opts.thresholds);
         const faces = await detectSource(s, { minFacePx: 40, tiles: false, ...opts.detect });
-        const face = [...faces].sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0];
+        let face: Face | undefined = [...faces].sort((a, b) => b.box.w * b.box.h - a.box.w * a.box.h)[0];
+        let lm: LandmarksResult | null = null;
+        if (!face) {
+          // Perhaps the photo is on its side. Then the landmark model still finds the face.
+          const l = await landmarkerSafe();
+          try { lm = l && tryLandmarks(l, s); } catch { lm = null; }
+          face = (lm && faceFromLandmarks(lm)) || undefined;
+          if (face) faces.push(face);
+          else lm = null;
+        }
         // Count only faces that are clearly in the shot: at least 35% of the main face's width.
         // Small faces far in the background do not fail a selfie.
-        const inFrame = face ? faces.filter((f) => f.box.w >= face.box.w * 0.35) : faces;
-        let lm = null;
+        const main = face;
+        const inFrame = main ? faces.filter((f) => f.box.w >= main.box.w * 0.35) : faces;
         let lmMissing = false;
-        if (face) {
+        if (face && !lm) {
           const l = await landmarkerSafe();
           if (l) {
             try { lm = tryLandmarks(l, s, face); } catch { lmMissing = true; }

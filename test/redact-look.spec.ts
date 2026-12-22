@@ -64,7 +64,7 @@ test("only the face changes: hair, background and the corners of the box stay sh
     const W = 600, H = 700;
     // Fine stripes everywhere: any pixel that is touched loses contrast.
     const make = () => { const c = new OffscreenCanvas(W, H), g = c.getContext("2d")!; for (let y = 0; y < H; y += 2) { g.fillStyle = y % 4 ? "#9a8070" : "#a68c7c"; g.fillRect(0, y, W, 2); } return c; };
-    const kp = (deg: number) => [[-40, -50], [40, -50], [0, 0], [-30, 60], [30, 60]].map(([x, y]) => { const a = (deg * Math.PI) / 180; return [300 + x * Math.cos(a) - y * Math.sin(a), 350 + x * Math.sin(a) + y * Math.cos(a)]; });
+    const kp = (deg: number) => [[-45, -50], [45, -50], [0, 0], [-30, 60], [30, 60]].map(([x, y]) => { const a = (deg * Math.PI) / 180; return [300 + x * Math.cos(a) - y * Math.sin(a), 350 + x * Math.sin(a) + y * Math.cos(a)]; });
     const face = (deg: number, w: number, h: number) => ({ box: { x: 300 - w / 2, y: 350 - h / 2, w, h }, score: 0.9, source: "yunet", keypoints: kp(deg) });
     const orig = make().getContext("2d")!.getImageData(0, 0, W, H).data;
     const changed = (c: OffscreenCanvas) => { const d = c.getContext("2d")!.getImageData(0, 0, W, H).data; return (x: number, y: number) => { const i = (Math.round(y) * W + Math.round(x)) * 4; return Math.abs(d[i] - orig[i]); }; };
@@ -78,9 +78,9 @@ test("only the face changes: hair, background and the corners of the box stay sh
     const t = changed(tilted), a = (40 * Math.PI) / 180, o = FK.faceOval(face(40, 235, 240));
     const along = (k: number, axis: "x" | "y") => axis === "x" ? t(300 + k * o.rx * Math.cos(a), 350 + k * o.rx * Math.sin(a)) : t(300 - k * o.ry * Math.sin(a), 350 + k * o.ry * Math.cos(a));
     return {
-      centre: u(300, 350), corners: [[201, 221], [399, 221], [201, 479], [399, 479]].map(([x, y]) => u(x, y)), outside: [u(300, 350 - 172), u(300 + 133, 350), u(300 - 133, 350)], step,
+      centre: u(300, 350), corners: [[201, 221], [399, 221], [201, 479], [399, 479]].map(([x, y]) => u(x, y)), outside: [u(300, 350 - 191), u(300 + 147, 350), u(300 - 147, 350)], step,
       angle45: Math.round((o45.angle * 180) / Math.PI), ratio45: +(o45.rx / o45.ry).toFixed(2), upright: [oSide.rx, oSide.ry, oSide.angle],
-      tiltedInside: [along(0.95, "x"), along(-0.95, "x"), along(0.95, "y"), along(-0.95, "y")], tiltedOutside: [along(1.33, "x"), along(1.33, "y"), along(-1.33, "y")],
+      tiltedInside: [along(0.95, "x"), along(-0.95, "x"), along(0.95, "y"), along(-0.95, "y")], tiltedOutside: [along(1.72, "x"), along(1.72, "y"), along(-1.72, "y")],
     };
   });
   console.log(JSON.stringify(r));
@@ -104,7 +104,7 @@ for (const style of ["blur", "pixelate", "box"]) test(`${style}: an area drawn b
     for (let x = 0; x < 500; x += 4) g.fillRect(x, 200, 2, 80);
     const std = (x: number, y: number, w: number, h: number) => { const d = g.getImageData(x, y, w, h).data; let s = 0, q = 0, n = w * h; for (let i = 0; i < d.length; i += 4) { s += d[i]; q += d[i] ** 2; } return Math.sqrt(Math.max(0, q / n - (s / n) ** 2)); };
     const before = std(100, 105, 230, 27);
-    FK.redact(c, [{ x: 95, y: 102, w: 240, h: 34 }, { x: 100, y: 210, w: 200, h: 60 }], { strength: "light", style });
+    FK.redact(c, [{ x: 95, y: 102, w: 240, h: 34 }, { x: 100, y: 210, w: 200, h: 60 }], { strength: "strong", style });
     return { before, text: std(110, 105, 200, 27), corners: [[101, 211], [294, 211], [101, 264], [294, 264]].map(([x, y]) => std(x, y, 6, 5)), away: std(400, 210, 60, 50) };
   }, style);
   console.log(JSON.stringify(r));
@@ -211,10 +211,12 @@ test("margin widens every shape; a face without keypoints gets an upright oval",
   });
   console.log(JSON.stringify(r));
   for (const [k, [face, head, wide]] of Object.entries<number[]>(r)) {
-    expect(face, k).toBeGreaterThanOrEqual(50);
-    expect(head, k).toBeGreaterThanOrEqual(75);
-    expect(wide, k).toBeGreaterThanOrEqual(110);
-    expect(face, k).toBeLessThan(80);
+    // Half the box is 50 px. A face without keypoints has the larger margin already; the solid box too, when it is an oval.
+    const base = k.includes("face") ? 75 : 50;
+    expect(face, k).toBeGreaterThanOrEqual(base);
+    expect(head, k).toBeGreaterThanOrEqual(base + 24);
+    expect(wide, k).toBeGreaterThanOrEqual(base + 59);
+    expect(face, k).toBeLessThan(base * (k.startsWith("pixelate") ? 1.75 : 1.55)); // whole blocks reach a little further
   }
 });
 
@@ -224,7 +226,7 @@ test("tiny faces keep a smallest blur and block, scaled for an export", async ({
     const left = (style: string, unit?: number) => {
       const c = new OffscreenCanvas(60, 60), g = c.getContext("2d")!;
       for (let y = 0; y < 60; y += 4) for (let x = 0; x < 60; x += 4) { g.fillStyle = (x + y) % 8 ? "#222" : "#ddd"; g.fillRect(x, y, 4, 4); }
-      FK.redact(c, [{ box: { x: 22, y: 20, w: 16, h: 20 } }], { style, strength: "light", unit });
+      FK.redact(c, [{ box: { x: 22, y: 20, w: 16, h: 20 } }], { style, strength: "strong", unit });
       const d = g.getImageData(25, 24, 10, 12).data; let lo = 255, hi = 0;
       for (let i = 0; i < d.length; i += 4) { lo = Math.min(lo, d[i]); hi = Math.max(hi, d[i]); }
       return hi - lo;
@@ -251,4 +253,35 @@ test("800 faces in a 3200 px photo, on a page canvas", async ({ page }) => {
   });
   console.log("ms", JSON.stringify(r));
   for (const [k, v] of Object.entries<number>(r)) expect(v, k).toBeLessThan(4000);
+});
+
+test("a turned head is covered further than a front view, and strong is the default", async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { FK } = window as any;
+    const face = (gap: number | null, w = 100, h = 130) => ({ box: { x: 200, y: 185, w, h }, keypoints: gap === null ? undefined : [[250 - gap / 2, 230], [250 + gap / 2, 230], [250, 255], [235, 285], [265, 285]] });
+    const reach = (f: any, strength?: string) => {
+      const c = new OffscreenCanvas(500, 500), g = c.getContext("2d")!;
+      for (let y = 0; y < 500; y += 2) { g.fillStyle = y % 4 ? "#404040" : "#c0c0c0"; g.fillRect(0, y, 500, 2); }
+      g.fillStyle = "#000"; g.fillRect(240, 215, 40, 12); // something for the levels to differ on
+      FK.redact(c, [f], { strength });
+      const d = g.getImageData(0, 0, 500, 500).data;
+      let x = 250; while (x < 499 && Math.abs(d[(250 * 500 + x) * 4] - d[(252 * 500 + x) * 4]) < 20) x++;
+      return { x: x - 250, sum: d.reduce((s, v, i) => (s * 31 + v * (i % 7)) >>> 0, 0) };
+    };
+    const strong = reach(face(45), "strong");
+    return {
+      margins: [45, 42, 37, 32, 20, null].map((g) => +FK.turnMargin(face(g)).toFixed(3)), tall: +FK.turnMargin(face(42, 130, 100)).toFixed(3),
+      front: reach(face(45)).x, turned: reach(face(30)).x, unknown: reach(face(null)).x,
+      same: reach(face(45)).sum === strong.sum, other: reach(face(45), "light").sum !== strong.sum,
+    };
+  });
+  console.log(JSON.stringify(r));
+  expect(r.margins).toEqual([0.05, 0.05, 0.15, 0.25, 0.25, 0.25]);
+  expect(r.tall).toBe(0.05);
+  expect(r.front).toBeGreaterThanOrEqual(58);
+  expect(r.front).toBeLessThan(72);
+  expect(r.turned).toBeGreaterThanOrEqual(80);
+  expect(r.unknown).toBe(r.turned);
+  expect(r.same).toBe(true);
+  expect(r.other).toBe(true);
 });

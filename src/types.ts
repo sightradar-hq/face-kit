@@ -78,9 +78,9 @@ export interface LandmarksResult {
 
 export interface QualityThresholds {
   faceCount: number; // exact number of faces wanted, default 1
-  minFacePx: number; // default 120
+  minFacePx: number; // shorter side of the face, forehead to chin, default 80
   maxFaceRatio: number; // largest share of the frame width or height the face box may take (too close), default 0.85
-  minSharpness: number; // Laplacian variance on a 128 px face crop normalised to a fixed contrast, default 40
+  minSharpness: number; // Laplacian variance on a 128 px crop of the inner face normalised to a fixed contrast, default 15
   /**
    * Mean luma of the face, 0..255, default 70. A face under it fails only when the whole picture is dim
    * too (see minSceneWhite), because darker skin is under it in perfectly good light.
@@ -95,8 +95,8 @@ export interface QualityThresholds {
   maxClippedLow: number; // largest share of face pixels that may be black (<= 8), default 0.2
   maxBrightness: number; // default 210
   maxYaw: number; // degrees, default 20
-  maxPitch: number; // default 20
-  maxRoll: number; // default 15
+  maxPitch: number; // default 25
+  maxRoll: number; // default 25
   maxBlink: number; // eyeBlink blendshape score, default 0.5
 }
 
@@ -154,12 +154,12 @@ export interface RedactOptions {
   /** "blur" (default) is soft and face-shaped. "pixelate" uses square blocks that follow the face. "box" is a solid box. */
   style?: "blur" | "pixelate" | "box";
   /**
-   * How far past the face the cover reaches. Default 0.2: fully covered to 1 + pad/2 = 1.1 times the face,
+   * How far past the face the cover reaches. Default 0.2: fully covered to 1 + pad/2 = 1.1 times the face and its margin,
    * faded out by 1 + 1.5 pad = 1.3 times. For the hard shapes "rect" and "ellipse", the box grows by this
    * fraction of its size on every side.
    */
   pad?: number;
-  /** Cover more than the face: the oval, area or box grows by this fraction of its size on every side, before `pad`. Default 0. Hair and ears need about 0.25. */
+  /** Cover more than the face: the oval, area or box grows by this fraction of its size on every side, before `pad`. Default 0. A face already gets 0.05 (front view) to 0.25 (turned head, or eyes unknown); this is added to it. */
   margin?: number;
   /**
    * Canvas pixels per preview pixel, for the smallest blur (2.5 px) and block (4 px) on tiny faces. Default 1.
@@ -167,9 +167,13 @@ export interface RedactOptions {
    * tiny faces look the same in both.
    */
   unit?: number;
-  /** "light", "medium" (default) or "strong", for blur and pixelate; all three hide the person. Or a number: the blur's standard deviation as a fraction of the face's short side, over the eyes, nose and mouth; it eases to 0.45 of that at the rim. "medium" is 0.16. Less than 0.13 may leave a person recognisable. */
+  /**
+   * "light", "medium" or "strong" (default), for blur and pixelate. Or a number: the blur's standard deviation as a
+   * fraction of the face's short side.
+   * The levels are 0.24, 0.27 and 0.3. Smaller numbers hide people less well.
+   */
   strength?: number | "light" | "medium" | "strong";
-  /** Pixelate: blocks across the covered face. Default 5 (6 for "light", 4 for "strong"). More blocks hide less. */
+  /** Pixelate: blocks across the covered face. Default 3.5 (4 for "light", 3.75 for "medium"). More blocks hide less. */
   blocks?: number;
   /** Fill colour (box). Default "#000". */
   color?: string;

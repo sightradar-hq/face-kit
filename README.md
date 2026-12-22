@@ -3,7 +3,7 @@
 **On-device face detection, landmarks, blur, selfie quality checks, face embeddings and photo metadata stripping for the browser.** Runs in a Web Worker on WASM or WebGPU. Models are licence-checked and self-hosted. MIT.
 
 ```sh
-npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.7/sightradar-face-kit-0.1.7.tgz
+npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.8/sightradar-face-kit-0.1.8.tgz
 npx face-kit-assets public/face-kit   # copies WASM + models into your public folder
 ```
 
@@ -95,7 +95,7 @@ kit.DEFAULT_THRESHOLD;            // 0.363 (OpenCV's SFace value)
 kit.backend;                      // "wasm" | "webgpu"
 kit.dispose();
 
-redact(canvas, faces, { style: "blur" | "pixelate" | "box", pad: 0.2, strength: "medium" }); // soft, face-shaped blur by default
+redact(canvas, faces, { style: "blur" | "pixelate" | "box", pad: 0.2, strength: "strong" }); // soft, face-shaped blur by default
 await readMetadata(blob);   // => { format, gps?, camera?, date?, raw, hasMetadata }; format is "unknown" when it is not a photo
 await stripMetadata(blob);  // => Blob without EXIF, GPS, XMP, IPTC; lossless for JPEG/PNG/WebP
 ```
@@ -112,7 +112,7 @@ Every numeric option (`pad`, `strength`, `blocks`, `minFacePx`, `minScore`, `nms
 |---|---|---|
 | `minFacePx` | `20` | Smallest face you care about, in original pixels. Smaller values add tiles (slower). |
 | `tiles` | `"auto"` | `"auto"` adds YuNet tiles when the photo is large enough that `minFacePx` faces would be missed by one 640 px pass. `false` runs one pass. |
-| `minScore` | `0.6` | Detector score cut-off. Lower finds more faces and more false boxes. |
+| `minScore` | `0.6` | Detector score cut-off. Lower finds more faces and more false boxes. **Use `0.5` when you hide faces:** a missed face is worse than one soft spot too many. |
 | `blazeface` | `true` | Also run BlazeFace full-range and merge. |
 | `maxTiles` | `36` | Upper bound on tiles; the tile scale drops to stay under it. |
 
@@ -122,21 +122,21 @@ For privacy blurring, always let people add or remove boxes by hand. No detector
 
 ### `redact(canvas, faces, options)`
 
-By default a face gets a **soft blur in the shape of the face**: an oval turned with the head, strong over the eyes, nose and mouth, easing into a lighter blur of the real colours at the rim, with no visible edge. Hair, neck and background stay sharp.
+By default a face gets a **soft blur in the shape of the face**: an oval turned with the head, equally strong all over, with colours that ease into the photo at the rim and no visible edge. On a turned head it reaches further, over the ear, beard and hairline. The background stays sharp.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `style` | `"blur"` | `"pixelate"` uses square blocks that follow the face; `"box"` is a solid box. |
-| `strength` | `"medium"` | `"light"`, `"medium"` or `"strong"`: blur 0.13, 0.16 or 0.24, pixelate 6, 5 or 4 blocks. All three hide the person. Or a number: the blur's standard deviation as a share of the face's short side (0.45 of that at the rim); under 0.13 a person may stay recognisable. |
+| `strength` | `"strong"` | `"light"`, `"medium"` or `"strong"`: blur 0.24, 0.27 or 0.3, pixelate 4, 3.75 or 3.5 blocks. They are close together on purpose, so that every level hides the face well. Or a number: the blur's standard deviation as a share of the face's short side; smaller numbers hide people less well. |
 | `pad` | `0.2` | Reach: fully covered to `1 + pad/2` (1.1) times the face, faded out by `1 + 1.5 pad` (1.3) times. |
-| `margin` | `0` | Cover more than the face: grows it by this share of its size on every side. About `0.25` takes in hair and ears. |
+| `margin` | `0` | Cover more: grows the face by this share of its size on every side. A face already gets `0.05` on a front view, up to `0.25` on a turned head or when the eye positions are unknown (`turnMargin(face)`); your margin is added to that. |
 | `unit` | `1` | For tiny faces, the blur is at least 2.5 px and a block 4 px. When you show a photo small and export it larger, pass export width / preview width for the export. |
 | `blocks` | from `strength` | Pixel blocks across the covered face. More blocks hide less. |
 | `shape` | `"auto"` | A `Face` from `detect` gets the oval. A plain `{ x, y, w, h }` counts as an area drawn by hand and is covered to its corners, with a soft edge. `"face"` and `"area"` force one or the other; `"rect"` and `"ellipse"` have hard edges. |
 
 `redact` is synchronous and draws in place. If a face cannot be covered (a box that is not a real box, or a canvas the browser will not let it read because it holds an image from another site) it throws; it never skips one. To use it without loading any model code: `import { redact } from "sightradar-face-kit/redact"`.
 
-Every size is a share of the face, so a small preview and a full-size export of the same photo look the same. Pass the whole `Face`, not just its box, so the oval can follow the head's tilt. Boxes are in canvas pixels; a transform or blend mode left on the context is ignored. `faceOval(face)` returns the oval (`cx`, `cy`, `rx`, `ry`, `angle`) if you want to draw it. In our tests with synthetic faces, small, large and tilted, a face model could no longer match any blurred face to its original, also after sharpening, and pixelated faces scored no higher than a patch of one flat colour. No blur is a guarantee: use `"box"` when hiding the person matters more than the look.
+Every size is a share of the face, so a small preview and a full-size export of the same photo look the same. Pass the whole `Face`, not just its box, so the oval can follow the head's tilt. Boxes are in canvas pixels; a transform or blend mode left on the context is ignored. `faceOval(face)` returns the oval (`cx`, `cy`, `rx`, `ry`, `angle`) if you want to draw it. No blur is a guarantee. Use `"box"` when hiding the person matters more than the look.
 
 ### `quality(img, { thresholds })`
 
@@ -145,11 +145,11 @@ Checks one selfie and returns plain tips ("Move closer to the camera."). Default
 | Check | Default | How |
 |---|---|---|
 | `faceCount` | exactly 1 | faces at least 35% of the main face's width (background faces are ignored) |
-| `faceSizePx` | ≥ 120 | shorter side of the face box |
+| `faceSizePx` | ≥ 80 | shorter side of the face, forehead to chin, from its landmarks |
 | `inFrame` | not cut, ≤ 85% of frame | fails when an image edge cuts the face box or the face fills more than `maxFaceRatio` of the frame |
-| `sharpness` | ≥ 40 | Laplacian variance of the face resized to 128 px wide and normalised to a fixed contrast (a dark but sharp face fails only `brightness`) |
+| `sharpness` | ≥ 15 | Laplacian variance of the inner face (eyes to mouth) resized to 128 px and normalised to a fixed contrast (a dark but sharp face fails only `brightness`) |
 | `brightness` | see below | the light on the face (eyes to mouth), judged so that skin tone does not decide it |
-| `yaw`, `pitch`, `roll` | ≤ 20°, 20°, 15° | from FaceLandmarker's transformation matrix |
+| `yaw`, `pitch`, `roll` | ≤ 20°, 25°, 25° | from FaceLandmarker's transformation matrix; a tilt over 60° means the photo is on its side, and the tip says so |
 | `eyesOpen` | blink < 0.5 | `eyeBlinkLeft` / `eyeBlinkRight` blendshapes |
 
 **The light check judges the light, not the skin.** A face is too dark when any of these is true: its mean luma is under `minBrightness` (70) *and* the whole picture is dim (99% of it under `minSceneWhite`, 140); its brightest 5% do not reach `minHighlight` (60); or more than `maxClippedLow` (20%) of it is black. It is too bright when the mean is over `maxBrightness` (210). `minBrightness` on its own no longer fails a photo: up to 0.1.5 it did, and wrongly failed many people with darker skin in good light, so please update. `checks.brightness` is still the mean, and `result.highlight` and `result.sceneWhite` give the other two values.
