@@ -159,7 +159,7 @@ export interface RedactOptions {
    * fraction of its size on every side.
    */
   pad?: number;
-  /** Cover more than the face: the oval, area or box grows by this fraction of its size on every side, before `pad`. Default 0. A face already gets 0.05 (front view) to 0.25 (turned head, or eyes unknown); this is added to it. */
+  /** Cover more than the face: the oval, area or box grows by this fraction of its size on every side, before `pad`. Default 0. A face already gets a small margin, larger on a turned head (see turnMargin); this is added to it. */
   margin?: number;
   /**
    * Canvas pixels per preview pixel, for the smallest blur (2.5 px) and block (4 px) on tiny faces. Default 1.
@@ -168,12 +168,15 @@ export interface RedactOptions {
    */
   unit?: number;
   /**
-   * "light", "medium" or "strong" (default), for blur and pixelate. Or a number: the blur's standard deviation as a
-   * fraction of the face's short side.
-   * The levels are 0.24, 0.27 and 0.3. Smaller numbers hide people less well.
+   * "soft" (default) looks natural. "strong" blurs more and evens out the light and colour of the face; use it,
+   * the pixel blocks or the solid box for sensitive photos. Works for blur and pixelate.
+   * "light" and "medium" are old names for "soft". A number sets the blur itself (its standard deviation, as a
+   * fraction of the face's short side; soft is 0.24, strong 0.3). Smaller numbers hide people less well.
    */
-  strength?: number | "light" | "medium" | "strong";
-  /** Pixelate: blocks across the covered face. Default 3.5 (4 for "light", 3.75 for "medium"). More blocks hide less. */
+  strength?: number | "soft" | "strong" | "light" | "medium";
+  /** How far the blur of a face is mixed towards one even skin tone, 0 to 1. Default 0.25 for "soft", 0.75 for "strong". */
+  even?: number;
+  /** Pixelate: blocks across the covered face. Default 4 for "soft", 3.5 for "strong". More blocks hide less. */
   blocks?: number;
   /** Fill colour (box). Default "#000". */
   color?: string;

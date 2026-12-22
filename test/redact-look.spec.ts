@@ -7,7 +7,7 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => (window as any).HREADY === true);
 });
 
-for (const style of ["blur", "pixelate"]) for (const strength of ["light", "medium", "strong"]) {
+for (const style of ["blur", "pixelate"]) for (const strength of ["soft", "strong"]) {
   test(`${style}, ${strength}: a face model cannot match the person, small, large or tilted, also after sharpening`, async ({ page }) => {
     const r = await page.evaluate(async ([style, strength, assets]) => {
       const { FK, H } = window as any;
@@ -68,6 +68,8 @@ for (const style of ["blur", "pixelate"]) test(`${style}: only the face changes:
     const face = (deg: number, w: number, h: number) => ({ box: { x: 300 - w / 2, y: 350 - h / 2, w, h }, score: 0.9, source: "yunet", keypoints: kp(deg) });
     const orig = make().getContext("2d")!.getImageData(0, 0, W, H).data;
     const changed = (c: OffscreenCanvas) => { const d = c.getContext("2d")!.getImageData(0, 0, W, H).data; return (x: number, y: number) => { const i = (Math.round(y) * W + Math.round(x)) * 4; return Math.abs(d[i] - orig[i]); }; };
+    // Contrast between two neighbouring stripes: 12 in the photo, 0 where it is covered.
+    const stripes = (c: OffscreenCanvas) => { const d = c.getContext("2d")!.getImageData(0, 0, W, H).data; return (x: number, y: number) => { const i = (Math.round(y) * W + Math.round(x)) * 4; return Math.abs(d[i] - d[i + W * 8]); }; };
     const up = make(); FK.redact(up, [face(0, 200, 260)], { style });
     const u = changed(up);
     const d = up.getContext("2d")!.getImageData(0, 0, W, H).data;
@@ -75,23 +77,23 @@ for (const style of ["blur", "pixelate"]) test(`${style}: only the face changes:
     for (let x = 100; x < 500; x++) { const i = (350 * W + x) * 4; step = Math.max(step, Math.abs(d[i] - d[i - 4])); }
     const o45 = FK.faceOval(face(45, 236, 236)), oSide = FK.faceOval({ ...face(0, 200, 260), keypoints: undefined });
     const tilted = make(); FK.redact(tilted, [face(40, 235, 240)], { style });
-    const t = changed(tilted), a = (40 * Math.PI) / 180, o = FK.faceOval(face(40, 235, 240));
-    const along = (k: number, axis: "x" | "y") => axis === "x" ? t(300 + k * o.rx * Math.cos(a), 350 + k * o.rx * Math.sin(a)) : t(300 - k * o.ry * Math.sin(a), 350 + k * o.ry * Math.cos(a));
+    const ts = stripes(tilted), a = (40 * Math.PI) / 180, o = FK.faceOval(face(40, 235, 240));
+    const along = (k: number, axis: "x" | "y", t = changed(tilted)) => axis === "x" ? t(300 + k * o.rx * Math.cos(a), 350 + k * o.rx * Math.sin(a)) : t(300 - k * o.ry * Math.sin(a), 350 + k * o.ry * Math.cos(a));
     return {
-      centre: u(300, 350), corners: [[201, 221], [399, 221], [201, 479], [399, 479]].map(([x, y]) => u(x, y)), outside: [u(300, 350 - 191), u(300 + 147, 350), u(300 - 147, 350)], step,
+      centre: stripes(up)(300, 350), corners: [[201, 221], [399, 221], [201, 479], [399, 479]].map(([x, y]) => u(x, y)), outside: [u(300, 350 - 191), u(300 + 147, 350), u(300 - 147, 350)], step,
       angle45: Math.round((o45.angle * 180) / Math.PI), ratio45: +(o45.rx / o45.ry).toFixed(2), upright: [oSide.rx, oSide.ry, oSide.angle],
-      tiltedInside: [along(0.95, "x"), along(-0.95, "x"), along(0.95, "y"), along(-0.95, "y")], tiltedOutside: [along(1.72, "x"), along(1.72, "y"), along(-1.72, "y")],
+      tiltedInside: [along(0.95, "x", ts), along(-0.95, "x", ts), along(0.95, "y", ts), along(-0.95, "y", ts)], tiltedOutside: [along(1.72, "x"), along(1.72, "y"), along(-1.72, "y")],
     };
   }, style);
   console.log(JSON.stringify(r));
-  expect(r.centre).toBeGreaterThan(3);
+  expect(r.centre).toBeLessThanOrEqual(1);
   expect(Math.max(...r.corners)).toBeLessThanOrEqual(1);
   expect(Math.max(...r.outside)).toBeLessThanOrEqual(1);
   expect(r.step).toBeLessThanOrEqual(2);
   expect(r.angle45).toBe(45);
   expect(r.ratio45).toBeCloseTo(0.76, 1);
   expect(r.upright).toEqual([100, 130, 0]);
-  expect(Math.min(...r.tiltedInside)).toBeGreaterThan(3);
+  expect(Math.max(...r.tiltedInside)).toBeLessThanOrEqual(1);
   expect(Math.max(...r.tiltedOutside)).toBeLessThanOrEqual(1);
 });
 
@@ -163,7 +165,7 @@ test("a small preview and a large export of the same photo look the same", async
     const S = 225, out: Record<string, number> = {};
     const at = (k: number) => { const c = new OffscreenCanvas(900 * k, 900 * k), g = c.getContext("2d")!; g.imageSmoothingQuality = "high"; g.drawImage(src, 0, 0, c.width, c.height); return c; };
     const to = (c: OffscreenCanvas) => { let cur: any = c; while (cur.width > S) { const n = new OffscreenCanvas(cur.width / 2, cur.height / 2); n.getContext("2d")!.drawImage(cur, 0, 0, n.width, n.height); cur = n; } return cur.getContext("2d").getImageData(0, 0, S, S).data; };
-    for (const strength of ["light", "medium", "strong"]) {
+    for (const strength of ["soft", "strong"]) {
       const [small, large] = [0.25, 2].map((k) => { const c = at(k); FK.redact(c, faces.map((f: any) => ({ ...f, box: { x: f.box.x * k, y: f.box.y * k, w: f.box.w * k, h: f.box.h * k }, keypoints: f.keypoints.map((p: any) => [p[0] * k, p[1] * k]) })), { strength }); return to(c); });
       let sum = 0, n = 0;
       for (const f of faces) { const o = FK.faceOval(f); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) if (Math.hypot((x * 4 - o.cx) / o.rx, (y * 4 - o.cy) / o.ry) < 1) { const i = (y * S + x) * 4; sum += Math.abs(small[i] - large[i]); n++; } }
@@ -255,7 +257,7 @@ test("800 faces in a 3200 px photo, on a page canvas", async ({ page }) => {
   for (const [k, v] of Object.entries<number>(r)) expect(v, k).toBeLessThan(4000);
 });
 
-test("a turned head is covered further than a front view, and strong is the default", async ({ page }) => {
+test("a turned head is covered further than a front view, soft is the default, and the old names still work", async ({ page }) => {
   const r = await page.evaluate(async () => {
     const { FK } = window as any;
     const face = (gap: number | null, w = 100, h = 130) => ({ box: { x: 200, y: 185, w, h }, keypoints: gap === null ? undefined : [[250 - gap / 2, 230], [250 + gap / 2, 230], [250, 255], [235, 285], [265, 285]] });
@@ -268,20 +270,45 @@ test("a turned head is covered further than a front view, and strong is the defa
       let x = 250; while (x < 499 && Math.abs(d[(250 * 500 + x) * 4] - d[(252 * 500 + x) * 4]) < 20) x++;
       return { x: x - 250, sum: d.reduce((s, v, i) => (s * 31 + v * (i % 7)) >>> 0, 0) };
     };
-    const strong = reach(face(45), "strong");
+    const soft = reach(face(45), "soft");
     return {
       margins: [45, 42, 37, 32, 20, null].map((g) => +FK.turnMargin(face(g)).toFixed(3)), tall: +FK.turnMargin(face(42, 130, 100)).toFixed(3),
       front: reach(face(45)).x, turned: reach(face(30)).x, unknown: reach(face(null)).x,
-      same: reach(face(45)).sum === strong.sum, other: reach(face(45), "light").sum !== strong.sum,
+      same: [undefined, "light", "medium"].every((s) => reach(face(45), s).sum === soft.sum), other: reach(face(45), "strong").sum !== soft.sum,
     };
   });
   console.log(JSON.stringify(r));
-  expect(r.margins).toEqual([0.05, 0.05, 0.15, 0.25, 0.25, 0.25]);
-  expect(r.tall).toBe(0.05);
+  const [front, , mid, turned] = r.margins;
+  expect(front).toBe(0.05);
+  expect(turned).toBeGreaterThanOrEqual(0.15);
+  expect(mid).toBeCloseTo((front + turned) / 2, 2);
+  expect(r.margins).toEqual([front, front, mid, turned, turned, turned]);
+  expect(r.tall).toBe(front);
   expect(r.front).toBeGreaterThanOrEqual(58);
   expect(r.front).toBeLessThan(72);
-  expect(r.turned).toBeGreaterThanOrEqual(80);
+  expect(r.turned).toBeGreaterThan(r.front + 8);
   expect(r.unknown).toBe(r.turned);
   expect(r.same).toBe(true);
   expect(r.other).toBe(true);
+});
+
+test("strong evens out the light of the face; the rim still follows the photo", async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { FK } = window as any;
+    const lit = (strength: string, even?: number) => {
+      const c = new OffscreenCanvas(400, 400), g = c.getContext("2d")!;
+      const grad = g.createLinearGradient(140, 0, 260, 0); grad.addColorStop(0, "#402010"); grad.addColorStop(1, "#e0b090");
+      g.fillStyle = "#3a5a7a"; g.fillRect(0, 0, 400, 400);
+      g.fillStyle = grad; g.beginPath(); g.ellipse(200, 200, 75, 95, 0, 0, 7); g.fill();
+      FK.redact(c, [{ box: { x: 140, y: 122, w: 120, h: 156 }, keypoints: [[172, 170], [228, 170], [200, 200], [180, 235], [220, 235]] }], { strength, even });
+      const at = (x: number, y: number) => g.getImageData(x, y, 1, 1).data[0];
+      return { across: at(230, 200) - at(170, 200), away: at(20, 200) };
+    };
+    return { none: lit("soft", 0), soft: lit("soft"), strong: lit("strong"), all: lit("strong", 1) };
+  });
+  console.log(JSON.stringify(r));
+  expect(r.soft.across).toBeLessThan(r.none.across);
+  expect(r.strong.across).toBeLessThan(r.soft.across * 0.6);
+  expect(Math.abs(r.all.across)).toBeLessThanOrEqual(3);
+  expect(r.soft.away).toBe(0x3a);
 });

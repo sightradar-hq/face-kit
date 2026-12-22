@@ -11,26 +11,39 @@ export interface FaceOval {
   angle: number;
 }
 
-export type RedactLevel = "light" | "medium" | "strong";
+export type RedactLevel = "soft" | "strong";
 
-/** The named strengths: blur as a share of the face's short side, and pixel blocks across the covered face. "strong" is the default. */
-export const REDACT_LEVELS: Readonly<Record<RedactLevel, { blur: number; blocks: number }>> = Object.freeze({
-  light: { blur: 0.24, blocks: 4 },
-  medium: { blur: 0.27, blocks: 3.75 },
-  strong: { blur: 0.3, blocks: 3.5 },
+/**
+ * The named strengths: blur as a share of the face's short side, how far the blur is mixed towards one even
+ * tone, and pixel blocks across the covered face.
+ *
+ * "soft" is the default and looks natural. "strong" leaves less of the light and colour of the face; it, the
+ * pixel blocks and the solid box are the safer choice for sensitive photos.
+ */
+export const REDACT_LEVELS: Readonly<Record<RedactLevel, { blur: number; even: number; blocks: number }>> = Object.freeze({
+  soft: { blur: 0.24, even: 0.25, blocks: 4 },
+  strong: { blur: 0.3, even: 0.75, blocks: 3.5 },
 });
+
+/** Names up to 0.1.8. */
+const OLD_NAMES: Record<string, RedactLevel> = { light: "soft", medium: "soft" };
+
+/** Margin of a front view, and how much a fully turned head adds to it, as shares of the face box on every side. */
+const FRONT_MARGIN = 0.05;
+const TURN_MARGIN = 0.2;
 
 /**
  * How much more than the face to cover, as a share of the box on every side. On a turned head the ear, beard
- * and hairline come into view, so the margin grows from 0.05 on a front view to 0.25 on a turned head. The
+ * and hairline come into view, so the margin grows from FRONT_MARGIN by up to TURN_MARGIN. The
  * sign of a turn is that the eyes come closer together.
  * Without eye positions the turn is unknown, and the larger margin is used.
  */
 export function turnMargin(f: Pick<Face, "box"> & { keypoints?: Face["keypoints"] }): number {
   const k = f.keypoints;
-  if (!k || k.length < 2) return 0.25;
+  const most = FRONT_MARGIN + TURN_MARGIN;
+  if (!k || k.length < 2) return most;
   const gap = Math.hypot(k[1][0] - k[0][0], k[1][1] - k[0][1]) / Math.min(f.box.w, f.box.h);
-  return Number.isFinite(gap) ? 0.05 + 0.2 * clamp((0.42 - gap) / 0.1, 0, 1) : 0.25;
+  return Number.isFinite(gap) ? FRONT_MARGIN + TURN_MARGIN * clamp((0.42 - gap) / 0.1, 0, 1) : most;
 }
 
 /** Typical width / height of a face from ear to ear and brow to chin. */
@@ -292,10 +305,12 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; 
   const pad = num("pad", opts.pad, 0.2, 0, 2);
   const margin = num("margin", opts.margin, 0, 0, 5);
   const unit = num("unit", opts.unit, 1, 0.01, 1000);
-  const even = num("even", (opts as any).even, 0, 0, 1);
-  const level = typeof opts.strength === "string" && opts.strength in REDACT_LEVELS ? REDACT_LEVELS[opts.strength as RedactLevel] : undefined;
-  const strength = level?.blur ?? num("strength", opts.strength, REDACT_LEVELS.strong.blur, 0.01, 2);
-  const blocks = num("blocks", opts.blocks, (level ?? REDACT_LEVELS.strong).blocks, 2, 256);
+  const name = typeof opts.strength === "string" ? OLD_NAMES[opts.strength] ?? opts.strength : opts.strength;
+  const named = typeof name === "string" && name in REDACT_LEVELS ? REDACT_LEVELS[name as RedactLevel] : undefined;
+  const level = named ?? REDACT_LEVELS.soft;
+  const strength = named ? named.blur : num("strength", name, level.blur, 0.01, 2);
+  const even = num("even", opts.even, level.even, 0, 1);
+  const blocks = num("blocks", opts.blocks, level.blocks, 2, 256);
   // Check everything before drawing anything.
   faces.forEach((f, i) => {
     const b = f && ("box" in f ? f.box : f);

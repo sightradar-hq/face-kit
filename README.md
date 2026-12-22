@@ -3,7 +3,7 @@
 **On-device face detection, landmarks, blur, selfie quality checks, face embeddings and photo metadata stripping for the browser.** Runs in a Web Worker on WASM or WebGPU. Models are licence-checked and self-hosted. MIT.
 
 ```sh
-npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.8/sightradar-face-kit-0.1.8.tgz
+npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.9/sightradar-face-kit-0.1.9.tgz
 npx face-kit-assets public/face-kit   # copies WASM + models into your public folder
 ```
 
@@ -95,7 +95,7 @@ kit.DEFAULT_THRESHOLD;            // 0.363 (OpenCV's SFace value)
 kit.backend;                      // "wasm" | "webgpu"
 kit.dispose();
 
-redact(canvas, faces, { style: "blur" | "pixelate" | "box", pad: 0.2, strength: "strong" }); // soft, face-shaped blur by default
+redact(canvas, faces, { style: "blur" | "pixelate" | "box", pad: 0.2, strength: "soft" }); // soft, face-shaped blur by default
 await readMetadata(blob);   // => { format, gps?, camera?, date?, raw, hasMetadata }; format is "unknown" when it is not a photo
 await stripMetadata(blob);  // => Blob without EXIF, GPS, XMP, IPTC; lossless for JPEG/PNG/WebP
 ```
@@ -127,16 +127,19 @@ By default a face gets a **soft blur in the shape of the face**: an oval turned 
 | Option | Default | Meaning |
 |---|---|---|
 | `style` | `"blur"` | `"pixelate"` uses square blocks, cut to the shape of the face; `"box"` is a solid box. |
-| `strength` | `"strong"` | `"light"`, `"medium"` or `"strong"`: blur 0.24, 0.27 or 0.3, pixelate 4, 3.75 or 3.5 blocks. They are close together on purpose, so that every level hides the face well. Or a number: the blur's standard deviation as a share of the face's short side; smaller numbers hide people less well. |
+| `strength` | `"soft"` | `"soft"` looks natural. `"strong"` blurs more and evens out the light and colour of the face. Both also set the size of the pixel blocks. (`"light"` and `"medium"` are old names for `"soft"`.) Or a number: the blur's standard deviation as a share of the face's short side; smaller numbers hide people less well. |
+| `even` | from `strength` | How far the blur of a face is mixed towards one even skin tone, `0` to `1`: `0.25` for soft, `0.75` for strong. |
 | `pad` | `0.2` | Reach: fully covered to `1 + pad/2` (1.1) times the face, faded out by `1 + 1.5 pad` (1.3) times. |
-| `margin` | `0` | Cover more: grows the face by this share of its size on every side. A face already gets `0.05` on a front view, up to `0.25` on a turned head or when the eye positions are unknown (`turnMargin(face)`); your margin is added to that. |
+| `margin` | `0` | Cover more: grows the face by this share of its size on every side. A face already gets a small margin, and a larger one on a turned head or when the eye positions are unknown (`turnMargin(face)` returns it); your margin is added to that. |
 | `unit` | `1` | For tiny faces, the blur is at least 2.5 px and a block 4 px. When you show a photo small and export it larger, pass export width / preview width for the export. |
 | `blocks` | from `strength` | Pixel blocks across the covered face. More blocks hide less. |
 | `shape` | `"auto"` | A `Face` from `detect` gets the oval. A plain `{ x, y, w, h }` counts as an area drawn by hand and is covered to its corners, with a soft edge. `"face"` and `"area"` force one or the other; `"rect"` and `"ellipse"` have hard edges. |
 
 `redact` is synchronous and draws in place. If a face cannot be covered (a box that is not a real box, or a canvas the browser will not let it read because it holds an image from another site) it throws; it never skips one. To use it without loading any model code: `import { redact } from "sightradar-face-kit/redact"`.
 
-Every size is a share of the face, so a small preview and a full-size export of the same photo look the same. Pass the whole `Face`, not just its box, so the oval can follow the head's tilt. Boxes are in canvas pixels; a transform or blend mode left on the context is ignored. `faceOval(face)` returns the oval (`cx`, `cy`, `rx`, `ry`, `angle`) if you want to draw it. No blur is a guarantee. Use `"box"` when hiding the person matters more than the look.
+Every size is a share of the face, so a small preview and a full-size export of the same photo look the same. Pass the whole `Face`, not just its box, so the oval can follow the head's tilt. Boxes are in canvas pixels; a transform or blend mode left on the context is ignored. `faceOval(face)` returns the oval (`cx`, `cy`, `rx`, `ry`, `angle`) if you want to draw it.
+
+**Which one to use?** The soft blur is made to look natural: the photo stays pleasant to look at, and the face is hidden. For sensitive photos, where somebody may try hard to find out who it is, use `strength: "strong"`, `style: "pixelate"` or `style: "box"`; the solid box is the safest. No cover hides what is around the face: hair, clothes and the place can still tell people who it is.
 
 ### `quality(img, { thresholds })`
 

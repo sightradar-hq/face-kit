@@ -64,7 +64,7 @@ function probeWebGL(): boolean {
 }
 
 /** Library version. */
-export const VERSION = "0.1.8";
+export const VERSION = "0.1.9";
 
 export async function createFaceKit(options: FaceKitOptions = {}): Promise<FaceKit> {
   const assetsBase = resolveBase(options.assetsBase);
