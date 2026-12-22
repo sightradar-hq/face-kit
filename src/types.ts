@@ -151,7 +151,7 @@ export interface QualityResult {
 }
 
 export interface RedactOptions {
-  /** "blur" (default) is soft and face-shaped. "pixelate" uses square blocks that follow the face. "box" is a solid box. */
+  /** "blur" (default) is soft and face-shaped. "pixelate" uses square blocks, cut to the shape of the face. "box" is a solid box. */
   style?: "blur" | "pixelate" | "box";
   /**
    * How far past the face the cover reaches. Default 0.2: fully covered to 1 + pad/2 = 1.1 times the face,
