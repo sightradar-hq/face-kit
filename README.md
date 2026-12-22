@@ -3,7 +3,7 @@
 **On-device face detection, landmarks, blur, selfie quality checks, face embeddings and photo metadata stripping for the browser.** Runs in a Web Worker on WASM or WebGPU. Models are licence-checked and self-hosted. MIT.
 
 ```sh
-npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.8/sightradar-face-kit-0.1.8.tgz
+npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.7/sightradar-face-kit-0.1.7.tgz
 npx face-kit-assets public/face-kit   # copies WASM + models into your public folder
 ```
 
@@ -126,7 +126,7 @@ By default a face gets a **soft blur in the shape of the face**: an oval turned 
 
 | Option | Default | Meaning |
 |---|---|---|
-| `style` | `"blur"` | `"pixelate"` uses square blocks, cut to the shape of the face; `"box"` is a solid box. |
+| `style` | `"blur"` | `"pixelate"` uses square blocks that follow the face; `"box"` is a solid box. |
 | `strength` | `"medium"` | `"light"`, `"medium"` or `"strong"`: blur 0.13, 0.16 or 0.24, pixelate 6, 5 or 4 blocks. All three hide the person. Or a number: the blur's standard deviation as a share of the face's short side (0.45 of that at the rim); under 0.13 a person may stay recognisable. |
 | `pad` | `0.2` | Reach: fully covered to `1 + pad/2` (1.1) times the face, faded out by `1 + 1.5 pad` (1.3) times. |
 | `margin` | `0` | Cover more than the face: grows it by this share of its size on every side. About `0.25` takes in hair and ears. |

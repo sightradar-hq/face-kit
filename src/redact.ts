@@ -64,8 +64,6 @@ const RIM_BLUR = 0.45;
 /** Smallest blur and block, in pixels (times `unit`), so a tiny face does not stay readable. */
 const MIN_BLUR = 2.5;
 const MIN_BLOCK = 4;
-/** Width of the soft edge around pixel blocks, in face sizes. */
-const BLOCK_EDGE = 0.08;
 
 const smooth = (t: number) => { const v = clamp(t, 0, 1); return v * v * (3 - 2 * v); };
 
@@ -156,10 +154,13 @@ function softBlur(px: Uint8ClampedArray, w: number, h: number, region: Box, sigm
 /** Samples per block side. */
 const PER_BLOCK = 4;
 
-/** Average each block, and calm the contrast between neighbours: it alone can give a face away. */
-function blockColours(px: Uint8ClampedArray, nx: number, ny: number): { colour: Float32Array[]; there: Float32Array } {
-  const mean = new Uint8ClampedArray(nx * ny * 4);
-  const there = new Float32Array(nx * ny);
+/**
+ * Average each block, calm the contrast between neighbours (it alone can give a face away), and keep the
+ * blocks that touch the area.
+ */
+function blockColours(px: Uint8ClampedArray, nx: number, ny: number, region: Box, size: number, cx: number, cy: number, dist: Dist, full: number): ImageData {
+  const out = new ImageData(nx, ny);
+  const weight = new Float32Array(nx * ny);
   const stride = nx * PER_BLOCK;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     let r = 0, g = 0, b = 0, t = 0;
@@ -168,33 +169,19 @@ function blockColours(px: Uint8ClampedArray, nx: number, ny: number): { colour: 
       r += px[p] * a; g += px[p + 1] * a; b += px[p + 2] * a; t += a;
     }
     const o = (j * nx + i) * 4;
-    if (t) { mean[o] = r / t; mean[o + 1] = g / t; mean[o + 2] = b / t; }
-    there[j * nx + i] = t / (255 * PER_BLOCK * PER_BLOCK);
+    if (t) { out.data[o] = r / t; out.data[o + 1] = g / t; out.data[o + 2] = b / t; }
+    weight[j * nx + i] = t / (255 * PER_BLOCK * PER_BLOCK);
   }
-  return { colour: weightedBlur(mean, there, nx, ny, 1), there };
-}
-
-/** Longest side of the picture the blocks are drawn in; a larger face is scaled up from it. */
-const BLOCK_ART = 900;
-
-/** Square blocks, cut to the face or area with a short soft edge, so none sticks out over hair or background. */
-function blockArt(px: Uint8ClampedArray, nx: number, ny: number, grid: Box, size: number, region: Box, dist: Dist, full: number, edge: number): ImageData {
-  const { colour, there } = blockColours(px, nx, ny);
-  const k = Math.min(1, BLOCK_ART / Math.max(region.w, region.h));
-  const w = Math.max(1, Math.round(region.w * k)), h = Math.max(1, Math.round(region.h * k));
-  const out = new ImageData(w, h);
-  for (let y = 0, p = 0; y < h; y++) {
-    const cy = region.y + ((y + 0.5) / h) * region.h;
-    const row = clamp(Math.floor((cy - grid.y) / size), 0, ny - 1) * nx;
-    for (let x = 0; x < w; x++, p += 4) {
-      const cx = region.x + ((x + 0.5) / w) * region.w;
-      const d = dist(cx, cy);
-      if (d >= edge && edge > full) continue;
-      const i = row + clamp(Math.floor((cx - grid.x) / size), 0, nx - 1);
-      if (!there[i]) continue;
-      out.data[p] = colour[0][i]; out.data[p + 1] = colour[1][i]; out.data[p + 2] = colour[2][i];
-      out.data[p + 3] = edge > full ? 255 * (1 - smooth((d - full) / (edge - full))) : 255;
+  const calm = weightedBlur(out.data, weight, nx, ny, 1);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const bx = region.x + i * size, by = region.y + j * size, k = j * nx + i;
+    let touches = dist(clamp(cx, bx, bx + size), clamp(cy, by, by + size)) <= full;
+    for (let t = 0; t <= 4 && !touches; t++) {
+      const u = (t / 4) * size;
+      touches = dist(bx + u, by) <= full || dist(bx + u, by + size) <= full || dist(bx, by + u) <= full || dist(bx + size, by + u) <= full;
     }
+    for (let c = 0; c < 3; c++) out.data[k * 4 + c] = calm[c][k];
+    out.data[k * 4 + 3] = touches && weight[k] > 0 ? 255 : 0;
   }
   return out;
 }
@@ -308,8 +295,7 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; 
     // How far the cover reaches, in face sizes: full, then faded out. Hard shapes have no fade.
     const hard = shape === "rect" || shape === "ellipse";
     const full = hard ? 1 + 2 * pad : shape === "face" ? 1 + 0.5 * pad : 1;
-    // Blocks are cut with a short edge: a long fade would show half-transparent squares.
-    const edge = hard ? full : style === "pixelate" ? full + BLOCK_EDGE : shape === "face" ? 1 + 1.5 * pad : 1 + Math.max(0.05, pad);
+    const edge = hard ? full : shape === "face" ? 1 + 1.5 * pad : 1 + Math.max(0.05, pad);
     const square = shape === "rect" || shape === "area";
     const dist: Dist = (x, y) => {
       const u = ((x - o.cx) * cos + (y - o.cy) * sin) / o.rx, v = ((y - o.cy) * cos - (x - o.cx) * sin) / o.ry;
@@ -333,16 +319,15 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | { box: Box; 
       draw(() => { g.fillStyle = opts.color ?? "#000"; outline(); g.fill(); });
     } else if (style === "pixelate") {
       const s = Math.max(2, Math.round(Math.max(MIN_BLOCK * unit, (short * (1 + 1.5 * pad)) / blocks)));
-      const nx = 2 * Math.ceil(half.x / s) + 1, ny = 2 * Math.ceil(half.y / s) + 1;
+      const cover = reach(full);
+      const nx = 2 * Math.ceil(cover.x / s) + 1, ny = 2 * Math.ceil(cover.y / s) + 1;
       const grid: Box = { x: Math.round(o.cx - (nx * s) / 2), y: Math.round(o.cy - (ny * s) / 2), w: nx * s, h: ny * s };
       add({ region: grid, w: nx * PER_BLOCK, h: ny * PER_BLOCK, dist, paint: (px) => draw(() => {
-        const art = blockArt(px, nx, ny, grid, s, region, dist, full, edge);
-        const c = makeCanvas(art.width, art.height);
-        ctx2d(c, false).putImageData(art, 0, 0);
+        const small = makeCanvas(nx, ny);
+        ctx2d(small, false).putImageData(blockColours(px, nx, ny, grid, s, o.cx, o.cy, dist, full), 0, 0);
         if (hard) { outline(); g.clip(); }
-        g.imageSmoothingEnabled = true;
-        g.imageSmoothingQuality = "high";
-        g.drawImage(c as CanvasImageSource, 0, 0, art.width, art.height, region.x, region.y, region.w, region.h);
+        g.imageSmoothingEnabled = false;
+        g.drawImage(small as CanvasImageSource, 0, 0, nx, ny, grid.x, grid.y, grid.w, grid.h);
       }) });
     } else {
       const k = Math.min(1, cells / short);
