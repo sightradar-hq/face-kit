@@ -3,9 +3,11 @@
 **On-device face detection, landmarks, blur, selfie quality checks, face embeddings and photo metadata stripping for the browser.** Runs in a Web Worker on WASM or WebGPU. Models are licence-checked and self-hosted. MIT.
 
 ```sh
-npm install sightradar-face-kit
+npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.5/sightradar-face-kit-0.1.5.tgz
 npx face-kit-assets public/face-kit   # copies WASM + models into your public folder
 ```
+
+The package is not on the npm registry yet, so install it from its GitHub release as above. It works with Vite, webpack and Next.js without extra settings (webpack prints one harmless "critical dependency" warning from MediaPipe).
 
 face-kit is a maintained alternative to [face-api.js](https://github.com/justadudewhohacks/face-api.js) (last release 2020, built on TensorFlow.js 1.x). It covers the same everyday jobs (find faces, get landmarks, blur them, compare two faces) with current runtimes ([ONNX Runtime Web](https://onnxruntime.ai/) and [MediaPipe Tasks](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector)), and every model it ships has a permissive licence you can check in [MODELS.md](MODELS.md).
 
@@ -39,7 +41,7 @@ const faces = await kit.detect(fileFromInput);          // File or Blob, ImageBi
 // faces = [{ box: { x, y, w, h }, score, keypoints: [[x, y] x 5], source }]
 ```
 
-`createFaceKitWorker` starts `/face-kit/face-kit.worker.js` (copied by `face-kit-assets`) as a module worker and gives you the same methods as promises. ImageBitmaps you pass are transferred to the worker.
+`createFaceKitWorker` starts `/face-kit/face-kit.worker.js` (copied by `face-kit-assets`) as a module worker and gives you the same methods as promises. ImageBitmaps you pass are transferred to the worker; images, canvases and videos from the page are copied. `kit.dispose()` stops the worker, and calls still running reject.
 
 ### Your own worker
 
@@ -94,7 +96,7 @@ kit.backend;                      // "wasm" | "webgpu"
 kit.dispose();
 
 redact(canvas, faces, { style: "blur" | "pixelate" | "box", pad: 0.2, shape: "rect" | "ellipse" });
-await readMetadata(blob);   // => { gps?, camera?, date?, raw, hasMetadata }
+await readMetadata(blob);   // => { format, gps?, camera?, date?, raw, hasMetadata }; format is "unknown" when it is not a photo
 await stripMetadata(blob);  // => Blob without EXIF, GPS, XMP, IPTC; lossless for JPEG/PNG/WebP
 ```
 
@@ -165,6 +167,15 @@ Only what you use is downloaded: the browser fetches a model the first time a fe
 
 ONNX Runtime runs single-threaded unless the page is cross-origin isolated (COOP/COEP headers), in which case `numThreads` is used.
 
+A wrong `assetsBase` or a failed download throws a `FaceKitAssetError` (`error.code === "FACEKIT_ASSET"`, with `url` and `reason`), also through the worker client. Calling again retries the download.
+
+## Browsers
+
+The test suite runs in Chromium, Firefox and WebKit on Linux. Linux WebKit is close to Safari but not the same; test on a real iPhone before you rely on it. Two differences to know about:
+
+- MediaPipe 1.5 can fail to start in some Firefox setups (it does in headless Firefox on Linux). face-kit then works as described in the next section.
+- Safari has no `ctx.filter`, so `redact` with `style: "blur"` uses a strong downscale and upscale there. The face is hidden just as well; the blur looks a little different.
+
 ## Browsers without WebGL
 
 MediaPipe (BlazeFace and FaceLandmarker) needs a WebGL context even on its CPU path. When there is none (WebGL switched off, blocked GPU, some VMs and headless setups), face-kit keeps working:
@@ -189,12 +200,12 @@ Measured in headless Chromium on a 4-vCPU Linux server, no GPU. Full numbers and
 
 | 4000x3000 photo | WASM, 1 thread |
 |---|---|
-| `detect` (tiles auto, faces ≥ 20 px) | 707 ms |
-| `detect` (one pass, large faces only) | 53 ms |
-| `landmarks`, one face | 18 ms |
-| `embed`, one face | 166 ms |
-| `redact` 20 faces | 84 ms |
-| `stripMetadata` (lossless) | 3 ms |
+| `detect` (tiles auto, faces ≥ 20 px) | 704 ms |
+| `detect` (one pass, large faces only) | 58 ms |
+| `landmarks`, one face | 19 ms |
+| `embed`, one face | 170 ms |
+| `redact` 20 faces | 196 ms |
+| `stripMetadata` (lossless) | 4 ms |
 
 On synthetic 12 MP group photos, the default settings found every face 24 px wide or larger (and 92% of all faces down to 12 px with `minFacePx: 12`); a single downscaled pass missed every face under about 48 px. 200 photos in a row ran with flat memory. On 400 real crowd photos (about 1 MP) with `minFacePx: 10`, it found 93% of faces 32 px or wider and 87% of faces 16 px or wider, at 287 ms per photo.
 
@@ -204,7 +215,7 @@ On synthetic 12 MP group photos, the default settings found every face 24 px wid
 - **No liveness or anti-spoofing.** `kit.quality` checks photo quality, not whether a real person is in front of the camera.
 - **Recall is not 100%.** Tiny (under ~12 px), heavily blurred, masked and side-on faces are missed. For privacy blurring, add manual review.
 - **Landmarks are geometry, not identity.** Pose angles are estimates; treat them as "roughly facing the camera" checks.
-- **Metadata stripping** is lossless for JPEG, PNG and WebP: the metadata blocks are cut out and the image data is copied byte for byte (same pixels, colour profile kept; a rotated JPEG keeps only its orientation tag so it stays upright). Other formats, such as HEIC, are re-encoded through a canvas (sRGB, JPEG quality 0.92), and HEIC is only decoded where the browser supports it (Safari). `stripMetadata(blob, { lossless: false })` forces a re-encode; `{ lossless: true }` throws instead of re-encoding.
+- **Metadata stripping** is lossless for JPEG, PNG and WebP: the metadata blocks are cut out and the image data is copied byte for byte (same pixels, colour profile kept; a rotated JPEG or PNG keeps only its orientation tag so it stays upright). A damaged file that the browser can still show, and other formats such as HEIC, are re-encoded through a canvas (sRGB, JPEG quality 0.92), and HEIC is only decoded where the browser supports it (Safari). `stripMetadata(blob, { lossless: false })` forces a re-encode; `{ lossless: true }` throws instead of re-encoding.
 - **Download size.** WASM runtimes plus models are 30–70 MB before compression, depending on features. Load them in a worker after the page is interactive.
 - **WebGPU** is opt-in (`backend: "webgpu"`, falls back to WASM without an adapter). It is not yet measured on real GPUs, so `backend: "auto"` currently uses WASM. MediaPipe always runs on its CPU path, which avoids slow GPU shader compiles on iOS.
 
@@ -218,6 +229,6 @@ face-kit's code is MIT. The models and runtimes keep their own licences (MIT and
 
 ## Contributing
 
-Issues and pull requests are welcome at [github.com/sightradar-hq/face-kit](https://github.com/sightradar-hq/face-kit). Tests run in headless Chromium: `npm run build && npx face-kit-assets examples/face-kit && npx playwright test`.
+Issues and pull requests are welcome at [github.com/sightradar-hq/face-kit](https://github.com/sightradar-hq/face-kit). Tests run in headless Chromium, Firefox and WebKit: `npm run build && npx face-kit-assets examples/face-kit && npx playwright test --project=wasm --project=firefox --project=webkit`.
 
 Made by the SightRadar team.

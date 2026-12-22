@@ -1,5 +1,5 @@
 import type { Box, Face, RedactOptions } from "./types.js";
-import { makeCanvas, ctx2d, type Canvas2D, type AnyCanvas } from "./image.js";
+import { makeCanvas, ctx2d, shrink, type Canvas2D, type AnyCanvas } from "./image.js";
 import { num, oneOf } from "./options.js";
 
 function padded(b: Box, pad: number, W: number, H: number): Box {
@@ -11,16 +11,32 @@ function padded(b: Box, pad: number, W: number, H: number): Box {
 }
 
 let filterOk: boolean | undefined;
-function canFilter(g: Canvas2D): boolean {
+/**
+ * True when ctx.filter = "blur()" really blurs. Reading the property back is not enough: where filter
+ * is not supported (Safari), assigning it only adds a plain property to the context, and the face
+ * would stay fully visible. So blur a black and white edge and look at the pixels.
+ */
+function canFilter(): boolean {
   if (filterOk === undefined) {
-    const prev = (g as any).filter;
+    filterOk = false;
     try {
-      (g as any).filter = "blur(2px)";
-      filterOk = (g as any).filter === "blur(2px)";
+      const src = makeCanvas(16, 16);
+      const sg = ctx2d(src, false);
+      sg.fillStyle = "#fff";
+      sg.fillRect(0, 0, 16, 16);
+      sg.fillStyle = "#000";
+      sg.fillRect(0, 0, 8, 16);
+      const out = makeCanvas(16, 16);
+      const og = ctx2d(out);
+      if ("filter" in og) {
+        (og as any).filter = "blur(4px)";
+        og.drawImage(src as CanvasImageSource, 0, 0);
+        const p = og.getImageData(6, 8, 4, 1).data; // both sides of the edge
+        filterOk = p[0] > 40 && p[12] < 215;
+      }
     } catch {
       filterOk = false;
     }
-    (g as any).filter = prev ?? "none";
   }
   return filterOk;
 }
@@ -52,42 +68,32 @@ export function redact(target: AnyCanvas | Canvas2D, faces: (Face | Box)[], opts
     } else if (style === "pixelate") {
       const blocks = Math.round(blocksOpt);
       const bw = blocks, bh = Math.max(2, Math.round((blocks * b.h) / b.w));
-      const small = makeCanvas(bw, bh);
-      const sg = ctx2d(small, false);
-      sg.imageSmoothingEnabled = true;
-      sg.imageSmoothingQuality = "medium";
-      sg.drawImage(g.canvas as CanvasImageSource, b.x, b.y, b.w, b.h, 0, 0, bw, bh);
+      const small = shrink(g.canvas as CanvasImageSource, b.x, b.y, b.w, b.h, bw, bh);
       g.imageSmoothingEnabled = false;
       g.drawImage(small as CanvasImageSource, 0, 0, bw, bh, b.x, b.y, b.w, b.h);
     } else {
       const radius = Math.max(4, Math.min(b.w, b.h) * strength);
-      // Copy the region with a margin so the blur does not pull in transparent pixels.
+      // Copy the region with a margin first, so the blur keeps the real colours around the box.
       const m = Math.ceil(radius * 2);
       const sx = Math.max(0, b.x - m), sy = Math.max(0, b.y - m);
       const sw = Math.min(W, b.x + b.w + m) - sx, sh = Math.min(H, b.y + b.h + m) - sy;
-      const tmp = makeCanvas(sw, sh);
-      const tg = ctx2d(tmp, false);
-      if (canFilter(tg)) {
-        tg.drawImage(g.canvas as CanvasImageSource, sx, sy, sw, sh, 0, 0, sw, sh);
-        const tmp2 = makeCanvas(sw, sh);
-        const t2 = ctx2d(tmp2, false);
-        (t2 as any).filter = `blur(${radius}px)`;
-        t2.drawImage(tmp as CanvasImageSource, 0, 0);
-        // Edge pixels of the copy blur towards transparent; draw twice to keep them opaque.
-        t2.drawImage(tmp as CanvasImageSource, 0, 0);
-        g.drawImage(tmp2 as CanvasImageSource, b.x - sx, b.y - sy, b.w, b.h, b.x, b.y, b.w, b.h);
-      } else {
-        // Fallback for engines without ctx.filter: downscale hard, then upscale smoothly.
-        const k = Math.max(2, Math.round(radius / 2));
-        const dw = Math.max(1, Math.round(b.w / k)), dh = Math.max(1, Math.round(b.h / k));
-        const small = makeCanvas(dw, dh);
-        const sg = ctx2d(small, false);
-        sg.imageSmoothingQuality = "high";
-        sg.drawImage(g.canvas as CanvasImageSource, b.x, b.y, b.w, b.h, 0, 0, dw, dh);
-        g.imageSmoothingEnabled = true;
-        g.imageSmoothingQuality = "high";
-        g.drawImage(small as CanvasImageSource, 0, 0, dw, dh, b.x, b.y, b.w, b.h);
+      let copy: AnyCanvas | undefined;
+      if (canFilter()) {
+        copy = makeCanvas(sw, sh);
+        const cg = ctx2d(copy, false);
+        (cg as any).filter = `blur(${radius}px)`;
+        cg.drawImage(g.canvas as CanvasImageSource, sx, sy, sw, sh, 0, 0, sw, sh);
       }
+      // Always replace the face with a few averaged samples, scaled back up smoothly. This alone hides it
+      // (engines without ctx.filter stop here), and it means nothing of the original shows through where
+      // the blurred copy is part transparent, at the edges of the photo.
+      const k = Math.max(2, Math.round(radius / 2));
+      const dw = Math.max(1, Math.round(b.w / k)), dh = Math.max(1, Math.round(b.h / k));
+      const small = shrink(g.canvas as CanvasImageSource, b.x, b.y, b.w, b.h, dw, dh);
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = "high";
+      g.drawImage(small as CanvasImageSource, 0, 0, dw, dh, b.x, b.y, b.w, b.h);
+      if (copy) g.drawImage(copy as CanvasImageSource, b.x - sx, b.y - sy, b.w, b.h, b.x, b.y, b.w, b.h);
     }
     g.restore();
   }

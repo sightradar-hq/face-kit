@@ -151,6 +151,12 @@ export interface RedactOptions {
 }
 
 export interface ImageMetadata {
+  /**
+   * File type by its first bytes, whatever its name says. "unknown" means the file is not a photo
+   * face-kit knows (text, a video, an empty or damaged file): hasMetadata is then false, but that
+   * does not mean the file is clean.
+   */
+  format: import("./lossless.js").ImageFormat;
   gps?: { latitude: number; longitude: number; altitude?: number };
   camera?: { make?: string; model?: string; lens?: string; software?: string };
   date?: Date;

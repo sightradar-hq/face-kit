@@ -1,24 +1,29 @@
 import type { Face, LandmarksResult } from "./types.js";
 import { type Source, downscaled, grab, makeCanvas, ctx2d, clamp } from "./image.js";
 
+import { fetchAsset } from "./assets.js";
+import { FaceKitAssetError } from "./errors.js";
+
 type Vision = typeof import("@mediapipe/tasks-vision");
 type FaceDetector = import("@mediapipe/tasks-vision").FaceDetector;
 type FaceLandmarker = import("@mediapipe/tasks-vision").FaceLandmarker;
 
 let vision: Promise<{ mp: Vision; fileset: any; factory: unknown }> | undefined;
-let queue: Promise<unknown> = Promise.resolve();
 
 /**
  * tasks-vision reads globalThis.ModuleFactory when a task is created and then deletes it,
- * so task creation is serialised and the factory is put back before each one.
+ * so task creation is serialised and the factory is put back before each one. The queue is global
+ * because two copies of face-kit on one page (two plugins, say) share that same global.
  */
+const QUEUE = "__faceKitMediaPipeQueue";
 async function createTask<T>(assetsBase: string, make: (mp: Vision, fileset: any) => Promise<T>): Promise<T> {
   const { mp, fileset, factory } = await loadVision(assetsBase);
-  const run = queue.then(() => {
+  const g = globalThis as any;
+  const run: Promise<T> = Promise.resolve(g[QUEUE]).then(() => {
     (globalThis as any).ModuleFactory = factory;
     return make(mp, fileset);
   });
-  queue = run.catch(() => {});
+  g[QUEUE] = run.catch(() => {});
   return run;
 }
 
@@ -26,11 +31,16 @@ function loadVision(assetsBase: string) {
   if (!vision) {
     vision = (async () => {
       const mp = await import("@mediapipe/tasks-vision");
-      const base = new URL(assetsBase + "mediapipe/", globalThis.location?.href).href;
+      const base = assetsBase + "mediapipe/";
       // Load the ES-module build of MediaPipe's WASM loader ourselves. It sets globalThis.ModuleFactory,
       // which works the same on the main thread, in classic and module workers and in extensions.
       // An empty wasmLoaderPath tells tasks-vision not to inject its own <script> or importScripts call.
-      const mod: any = await import(/* @vite-ignore */ /* webpackIgnore: true */ base + "vision_wasm_module_internal.js");
+      let mod: any;
+      try {
+        mod = await import(/* @vite-ignore */ /* webpackIgnore: true */ base + "vision_wasm_module_internal.js");
+      } catch (e) {
+        throw new FaceKitAssetError(base + "vision_wasm_module_internal.js", String((e as any)?.message ?? e));
+      }
       const factory = mod.default ?? (globalThis as any).ModuleFactory;
       if (typeof factory !== "function") throw new Error("face-kit: MediaPipe WASM loader did not load");
       const fileset = { wasmLoaderPath: "", wasmBinaryPath: base + "vision_wasm_module_internal.wasm" };
@@ -46,8 +56,9 @@ function canvasOpt() {
 }
 
 export async function createBlazeFace(assetsBase: string): Promise<FaceDetector> {
+  const model = await fetchAsset(assetsBase + "models/blaze_face_full_range.tflite");
   return createTask(assetsBase, (mp, fileset) => mp.FaceDetector.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: assetsBase + "models/blaze_face_full_range.tflite", delegate: "CPU" },
+    baseOptions: { modelAssetBuffer: model, delegate: "CPU" },
     runningMode: "IMAGE",
     minDetectionConfidence: 0.5,
     minSuppressionThreshold: 0.3,
@@ -56,8 +67,9 @@ export async function createBlazeFace(assetsBase: string): Promise<FaceDetector>
 }
 
 export async function createLandmarker(assetsBase: string): Promise<FaceLandmarker> {
+  const model = await fetchAsset(assetsBase + "models/face_landmarker.task");
   return createTask(assetsBase, (mp, fileset) => mp.FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: assetsBase + "models/face_landmarker.task", delegate: "CPU" },
+    baseOptions: { modelAssetBuffer: model, delegate: "CPU" },
     runningMode: "IMAGE",
     numFaces: 1,
     outputFaceBlendshapes: true,

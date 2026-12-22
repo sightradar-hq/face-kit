@@ -1,6 +1,6 @@
 # Benchmarks
 
-Measured on 22 December 2026 with face-kit 0.1.0 and 0.1.1, in headless Chromium 154.0.8037.57 on a 4-vCPU x86-64 Linux server with no GPU. ONNX Runtime Web ran on the WASM backend, single-threaded (no cross-origin isolation), and MediaPipe on its CPU (XNNPACK) path. A laptop or phone will differ; run the suite yourself with `npx playwright test bench --project=wasm`.
+Measured on 22 December 2026 with face-kit 0.1.0 and 0.1.1 (the redact row and the memory re-check on 0.1.5), in headless Chromium 154.0.8037.57 on a 4-vCPU x86-64 Linux server with no GPU. ONNX Runtime Web ran on the WASM backend, single-threaded (no cross-origin isolation), and MediaPipe on its CPU (XNNPACK) path. A laptop or phone will differ; run the suite yourself with `npx playwright test bench --project=wasm`.
 
 All test images are synthetic: the faces are generated (no real people), and "group photos" are built by pasting those faces onto busy backgrounds at known sizes, so the true face boxes are known exactly. We do not publish numbers on public research face sets.
 
@@ -63,7 +63,7 @@ One 4000x3000 (12 MP) JPEG with 20 faces, median of 5 runs after one warm-up.
 | `landmarks`, one face (800 px photo) | 18 ms |
 | `embed`, one face | 166 ms |
 | `quality`, 800 px selfie | 60 ms |
-| `redact` blur, 20 faces on the 12 MP canvas | 84 ms |
+| `redact` blur, 20 faces on the 12 MP canvas | 196 ms (0.1.5; it also hides the face in browsers without canvas filters) |
 | `stripMetadata`, 12 MP JPEG, lossless (default) | 3 ms |
 | `stripMetadata`, 12 MP JPEG, re-encode (`lossless: false`) | 76–83 ms |
 | Load models (`createFaceKit` with detect) | 313 ms (local server) |
@@ -79,7 +79,7 @@ One 4000x3000 (12 MP) JPEG with 20 faces, median of 5 runs after one warm-up.
 | Chromium resident memory, all processes (MB) | 1,097 | 1,260 | 1,207 | 1,191 | 1,227 |
 | JS heap after GC (MB) | – | 62 | 8 | 8 | 8 |
 
-No crash, and memory stayed flat after the first photos (no leak). 200 photos took 174 s (0.87 s per 12 MP photo for the whole decode-detect-redact-encode loop); 3,250 faces were found.
+No crash, and memory stayed flat after the first photos (no leak). 200 photos took 174 s (0.87 s per 12 MP photo for the whole decode-detect-redact-encode loop); 3,250 faces were found. Repeated on 0.1.5: 1,196 MB at the start, 1,425 MB at photo 150 and 1,423 MB at photo 200, 185 s.
 
 ## Metadata stripping
 

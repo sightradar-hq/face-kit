@@ -20,3 +20,12 @@ export class FaceKitUnavailableError extends Error {
   }
 }
 
+
+/** Thrown when a model or runtime file could not be downloaded. Trying again later can work. */
+export class FaceKitAssetError extends Error {
+  readonly code = "FACEKIT_ASSET";
+  constructor(readonly url: string, readonly reason: string) {
+    super(`face-kit: could not load ${url}: ${reason}`);
+    this.name = "FaceKitAssetError";
+  }
+}

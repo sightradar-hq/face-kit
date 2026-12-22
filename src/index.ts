@@ -1,7 +1,7 @@
-export { createFaceKit, VERSION, FaceKitUnavailableError, hasWebGL, type FaceKit, type Capabilities, type Capability } from "./kit.js";
+export { createFaceKit, VERSION, FaceKitAssetError, FaceKitUnavailableError, hasWebGL, type FaceKit, type Capabilities, type Capability } from "./kit.js";
 export { redact } from "./redact.js";
 export { readMetadata, stripMetadata } from "./metadata.js";
-export { stripMetadataBytes, detectFormat, webpMetadata, type LosslessResult } from "./lossless.js";
+export { stripMetadataBytes, detectFormat, exifOrientation, webpMetadata, type ImageFormat, type LosslessResult } from "./lossless.js";
 export { similarity, isSamePerson, DEFAULT_THRESHOLD, alignFace } from "./embed.js";
 export { DEFAULT_QUALITY, qualityThresholds } from "./quality.js";
 export { num as toNumberOption } from "./options.js";

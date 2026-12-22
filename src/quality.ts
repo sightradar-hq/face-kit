@@ -1,5 +1,5 @@
 import type { Face, LandmarksResult, QualityChecks, QualityResult, QualityThresholds } from "./types.js";
-import { type Source, grab } from "./image.js";
+import { type Source, areaAverage, ctx2d, shrink } from "./image.js";
 import { num } from "./options.js";
 
 export const DEFAULT_QUALITY: QualityThresholds = {
@@ -72,11 +72,16 @@ export function faceStats(s: Source, face: Face): FaceStats {
   const { x, y, w, h } = face.box;
   const W = 128;
   const H = Math.max(8, Math.round((128 * h) / Math.max(1, w)));
-  const px = grab(s, x, y, w, h, W, H).data;
+  // The shrink to 128 px must be the same in every browser: drawImage picks single pixels in Firefox
+  // and WebKit, which reads as false sharpness (about 3x higher than Chromium for the same photo).
+  const k = Math.min(1, 1024 / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
+  const crop = shrink(s.src, x, y, w, h, cw, ch);
+  const px = areaAverage(ctx2d(crop).getImageData(0, 0, cw, ch).data, cw, ch, W, H);
   const n = W * H;
   const g = new Float32Array(n);
   let sum = 0, hi = 0, lo = 0;
-  for (let i = 0, j = 0; i < n; i++, j += 4) {
+  for (let i = 0, j = 0; i < n; i++, j += 3) {
     const v = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
     g[i] = v;
     sum += v;
@@ -88,8 +93,8 @@ export function faceStats(s: Source, face: Face): FaceStats {
   for (let i = 0; i < n; i++) v2 += (g[i] - mean) ** 2;
   const std = Math.sqrt(v2 / n);
   // Below a std of 8 there is too little detail to normalise without amplifying noise.
-  const k = 40 / Math.max(std, 8);
-  for (let i = 0; i < n; i++) g[i] = (g[i] - mean) * k;
+  const norm = 40 / Math.max(std, 8);
+  for (let i = 0; i < n; i++) g[i] = (g[i] - mean) * norm;
   return { brightness: mean, sharpness: laplacianVariance(g, W, H), clippedHigh: hi / n, clippedLow: lo / n };
 }
 

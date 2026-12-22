@@ -1,5 +1,8 @@
 // Test helpers exposed on window.H. Everything uses synthetic sample faces.
-const FK = await import("/dist/standalone/face-kit.js");
+// ?dist=/old/dist tests another build, to check that a test fails without its fix.
+const DIST = new URLSearchParams(location.search).get("dist") ?? "/dist";
+const FK = await import(DIST + "/standalone/face-kit.js");
+window.DIST = DIST;
 window.FK = FK;
 
 const load = async (url) => createImageBitmap(await (await fetch(url)).blob());

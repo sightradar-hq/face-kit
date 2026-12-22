@@ -41,6 +41,6 @@ self.onmessage = async (e: MessageEvent) => {
     const transfer = result instanceof Float32Array ? [result.buffer] : [];
     (self as any).postMessage({ id, result }, transfer);
   } catch (err: any) {
-    (self as any).postMessage({ id, error: String(err?.message ?? err), code: err?.code, feature: err?.feature, reason: err?.reason });
+    (self as any).postMessage({ id, error: String(err?.message ?? err), code: err?.code, feature: err?.feature, reason: err?.reason, url: err?.url });
   }
 };

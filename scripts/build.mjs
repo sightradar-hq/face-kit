@@ -12,5 +12,7 @@ await Promise.all([
   // Self-contained files for <script type="module"> use and for the worker (everything inlined).
   build({ ...common, entryPoints: { "face-kit": "src/index.ts" }, outdir: "dist/standalone", minify: true }),
   build({ ...common, entryPoints: { "face-kit.worker": "src/worker.ts" }, outdir: "dist/standalone", minify: true }),
+  // Only the byte-level metadata functions (no models, no dependencies), readable: about 15 KB.
+  build({ ...common, entryPoints: { lossless: "src/lossless.ts" }, outdir: "dist/standalone", sourcemap: false }),
 ]);
 console.log("built dist/");

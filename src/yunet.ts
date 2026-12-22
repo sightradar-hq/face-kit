@@ -1,5 +1,5 @@
 import type { Face } from "./types.js";
-import { type Source, grab } from "./image.js";
+import { type Source, grab, makeCanvas } from "./image.js";
 import { nms } from "./nms.js";
 
 type Session = import("onnxruntime-web").InferenceSession;
@@ -109,10 +109,11 @@ export async function detectYunet(
   minScore: number,
 ): Promise<Face[]> {
   const all: Face[] = [];
+  const canvas = makeCanvas(YUNET_SIZE, YUNET_SIZE); // one for all tiles: phones limit total canvas memory
   for (const r of regions) {
     const w = Math.round(r.sw * r.scale);
     const h = Math.round(r.sh * r.scale);
-    const px = grab(s, r.sx, r.sy, r.sw, r.sh, w, h, YUNET_SIZE, YUNET_SIZE);
+    const px = grab(s, r.sx, r.sy, r.sw, r.sh, w, h, YUNET_SIZE, YUNET_SIZE, canvas);
     const faces = await runYunet(ort, session, px, minScore);
     const margin = 2;
     for (const f of faces) {
