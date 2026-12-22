@@ -55,7 +55,7 @@ export async function toSource(img: ImageInput): Promise<Source> {
  * Shrink a region to dw x dh by halving, so every output pixel is an average of its area.
  * One big drawImage step only does that in Chromium: Firefox and WebKit pick single pixels.
  */
-export function shrink(src: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, dw: number, dh: number): AnyCanvas {
+export function shrink(src: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, dw: number, dh: number, background?: string): AnyCanvas {
   let w = Math.max(dw, Math.ceil(sw / 2)), h = Math.max(dh, Math.ceil(sh / 2));
   let from = src, x = sx, y = sy, fw = sw, fh = sh;
   for (;;) {
@@ -63,6 +63,7 @@ export function shrink(src: CanvasImageSource, sx: number, sy: number, sw: numbe
     const g = ctx2d(c, false);
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = "medium";
+    if (background) { g.fillStyle = background; g.fillRect(0, 0, w, h); }
     g.drawImage(from, x, y, fw, fh, 0, 0, w, h);
     if (w === dw && h === dh) return c;
     from = c as CanvasImageSource; x = 0; y = 0; fw = w; fh = h;

@@ -10,6 +10,7 @@
  */
 import type { DetectOptions, QualityResult, QualityThresholds } from "./types.js";
 import { num } from "./options.js";
+import { tooDark } from "./quality.js";
 
 /** Same fields as face-capture's Thresholds. */
 export interface CaptureThresholds {
@@ -17,6 +18,8 @@ export interface CaptureThresholds {
   maxFaceRatio: number;
   minSharpness: number;
   minBrightness: number;
+  minSceneWhite: number;
+  minHighlight: number;
   maxBrightness: number;
   maxClipped: number;
   maxYaw: number;
@@ -30,12 +33,14 @@ export const CAPTURE_DEFAULTS: Readonly<CaptureThresholds> = Object.freeze({
   maxFaceRatio: 0.85,
   minSharpness: 40,
   minBrightness: 70,
+  minSceneWhite: 140,
+  minHighlight: 60,
   maxBrightness: 200,
   maxClipped: 0.2,
   maxYaw: 20,
   maxPitch: 20,
   maxRoll: 15,
-  maxEyeBlink: 0.42,
+  maxEyeBlink: 0.5,
 });
 
 export type CheckId = "singleFace" | "faceSize" | "inFrame" | "sharpness" | "brightness" | "pose" | "eyesOpen";
@@ -61,6 +66,7 @@ export interface CaptureReport {
     sizePx: number;
     sharpness: number;
     brightness: number;
+    highlight: number;
     clippedHigh: number;
     clippedLow: number;
     pose: { yaw: number; pitch: number; roll: number };
@@ -68,6 +74,7 @@ export interface CaptureReport {
     eyeBlinkRight: number;
   } | null;
   others?: Box[];
+  sceneWhite?: number;
   passed: boolean;
   checks: CaptureCheck[];
   tips: string[];
@@ -110,7 +117,7 @@ export function toCaptureReport(q: QualityResult, t: CaptureThresholds): Capture
   else add("singleFace", true, "1 face");
 
   const f = q.face;
-  const base = { width: q.width, height: q.height, faceCount: n, others: q.faces.filter((x) => x !== f).map((x) => x.box) };
+  const base = { width: q.width, height: q.height, faceCount: n, others: q.faces.filter((x) => x !== f).map((x) => x.box), sceneWhite: q.sceneWhite };
   if (!f) {
     for (const id of ORDER.slice(1)) checks.push({ id, label: LABELS[id], passed: false, skipped: true, value: "–" });
     return finish({ ...base, face: null }, checks);
@@ -124,7 +131,7 @@ export function toCaptureReport(q: QualityResult, t: CaptureThresholds): Capture
     q.frame === "close" ? "Too close. Move back a little so the whole head fits." : "Part of the face is cut off. Centre your face in the frame.",
     q.frame === "close" ? "Move back a little" : "Centre your face",
   );
-  const dark = c.brightness < t.minBrightness || q.clippedLow > t.maxClipped;
+  const dark = tooDark({ ...q, brightness: c.brightness }, { ...t, maxClippedLow: t.maxClipped });
   const bright = c.brightness > t.maxBrightness || q.clippedHigh > t.maxClipped;
   const clipped = Math.max(q.clippedHigh, q.clippedLow);
   add(
@@ -151,7 +158,7 @@ export function toCaptureReport(q: QualityResult, t: CaptureThresholds): Capture
   return finish({
     ...base,
     face: {
-      box: f.box, sizePx: c.faceSizePx, sharpness: c.sharpness, brightness: c.brightness,
+      box: f.box, sizePx: c.faceSizePx, sharpness: c.sharpness, brightness: c.brightness, highlight: q.highlight,
       clippedHigh: q.clippedHigh, clippedLow: q.clippedLow, pose: { yaw, pitch, roll },
       eyeBlinkLeft: q.eyeBlinkLeft, eyeBlinkRight: q.eyeBlinkRight,
     },
@@ -166,7 +173,7 @@ function finish(m: Omit<CaptureReport, "passed" | "checks" | "tips">, checks: Ca
 /** Wrap a FaceKit or FaceKitWorker as a <face-capture> quality engine. */
 export function createQualityEngine(kit: HasQuality, thresholds: Partial<CaptureThresholds> = {}): CaptureEngine {
   const RANGE: Record<keyof CaptureThresholds, [number, number]> = {
-    minFacePx: [0, 100000], maxFaceRatio: [0.05, 10], minSharpness: [0, 100000], minBrightness: [0, 255],
+    minFacePx: [0, 100000], maxFaceRatio: [0.05, 10], minSharpness: [0, 100000], minBrightness: [0, 255], minSceneWhite: [0, 256], minHighlight: [0, 255],
     maxBrightness: [0, 255], maxClipped: [0, 1], maxYaw: [0, 180], maxPitch: [0, 180], maxRoll: [0, 180], maxEyeBlink: [0, 1],
   };
   const merge = (base: CaptureThresholds, over: Partial<Record<keyof CaptureThresholds, unknown>>): CaptureThresholds => {

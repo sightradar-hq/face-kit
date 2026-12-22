@@ -3,7 +3,7 @@
 **On-device face detection, landmarks, blur, selfie quality checks, face embeddings and photo metadata stripping for the browser.** Runs in a Web Worker on WASM or WebGPU. Models are licence-checked and self-hosted. MIT.
 
 ```sh
-npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.5/sightradar-face-kit-0.1.5.tgz
+npm install https://github.com/sightradar-hq/face-kit/releases/download/v0.1.6/sightradar-face-kit-0.1.6.tgz
 npx face-kit-assets public/face-kit   # copies WASM + models into your public folder
 ```
 
@@ -130,9 +130,11 @@ Checks one selfie and returns plain tips ("Move closer to the camera."). Default
 | `faceSizePx` | ≥ 120 | shorter side of the face box |
 | `inFrame` | not cut, ≤ 85% of frame | fails when an image edge cuts the face box or the face fills more than `maxFaceRatio` of the frame |
 | `sharpness` | ≥ 40 | Laplacian variance of the face resized to 128 px wide and normalised to a fixed contrast (a dark but sharp face fails only `brightness`) |
-| `brightness` | 70–210 | mean luma of the face, 0–255 |
+| `brightness` | see below | the light on the face (eyes to mouth), judged so that skin tone does not decide it |
 | `yaw`, `pitch`, `roll` | ≤ 20°, 20°, 15° | from FaceLandmarker's transformation matrix |
 | `eyesOpen` | blink < 0.5 | `eyeBlinkLeft` / `eyeBlinkRight` blendshapes |
+
+**The light check judges the light, not the skin.** A face is too dark when any of these is true: its mean luma is under `minBrightness` (70) *and* the whole picture is dim (99% of it under `minSceneWhite`, 140); its brightest 5% do not reach `minHighlight` (60); or more than `maxClippedLow` (20%) of it is black. It is too bright when the mean is over `maxBrightness` (210). `minBrightness` on its own no longer fails a photo: up to 0.1.5 it did, and wrongly failed many people with darker skin in good light, so please update. `checks.brightness` is still the mean, and `result.highlight` and `result.sceneWhite` give the other two values.
 
 Override any of them: `kit.quality(img, { thresholds: { minFacePx: 200, maxYaw: 10 } })`.
 

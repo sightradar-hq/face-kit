@@ -81,7 +81,18 @@ export interface QualityThresholds {
   minFacePx: number; // default 120
   maxFaceRatio: number; // largest share of the frame width or height the face box may take (too close), default 0.85
   minSharpness: number; // Laplacian variance on a 128 px face crop normalised to a fixed contrast, default 40
-  minBrightness: number; // mean luma 0..255, default 70
+  /**
+   * Mean luma of the face, 0..255, default 70. A face under it fails only when the whole picture is dim
+   * too (see minSceneWhite), because darker skin is under it in perfectly good light.
+   */
+  minBrightness: number;
+  /**
+   * The picture counts as dim when 99% of it is darker than this, default 140. 256 makes minBrightness a
+   * hard limit for every photo; that fails many people with darker skin, so avoid it.
+   */
+  minSceneWhite: number;
+  minHighlight: number; // the brightest 5% of the face must reach this, default 60
+  maxClippedLow: number; // largest share of face pixels that may be black (<= 8), default 0.2
   maxBrightness: number; // default 210
   maxYaw: number; // degrees, default 20
   maxPitch: number; // default 20
@@ -126,6 +137,9 @@ export interface QualityResult {
   /** Image size the checks ran on. */
   width: number;
   height: number;
+  /** Luma that 95% of the face's pixels stay under, and that 99% of the whole picture stays under (what the light check uses). */
+  highlight: number;
+  sceneWhite: number;
   /** Share of face pixels blown out (>= 250) or crushed (<= 8). */
   clippedHigh: number;
   clippedLow: number;

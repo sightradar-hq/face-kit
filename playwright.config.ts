@@ -13,8 +13,8 @@ export default defineConfig({
   projects: [
     { name: "wasm", use: { browserName: "chromium" } },
     // Chromium-only launch flags do not apply to the other two engines. Linux WebKit is close to Safari, not the same.
-    { name: "firefox", testMatch: /(engines|lifecycle|metadata|zz-.*)\.spec/, use: { browserName: "firefox", launchOptions: { args: [] } } },
-    { name: "webkit", testMatch: /(engines|lifecycle|metadata|zz-.*)\.spec/, use: { browserName: "webkit", launchOptions: { args: [] } } },
+    { name: "firefox", testMatch: /(engines|lifecycle|metadata|light|zz-.*)\.spec/, use: { browserName: "firefox", launchOptions: { args: [] } } },
+    { name: "webkit", testMatch: /(engines|lifecycle|metadata|light|zz-.*)\.spec/, use: { browserName: "webkit", launchOptions: { args: [] } } },
     // Real GPU (for example Metal on a Mac): only unlock WebGPU, no software adapter.
     { name: "webgpu-hw", use: { browserName: "chromium", launchOptions: { executablePath: exe, args: ["--enable-unsafe-webgpu", "--enable-precise-memory-info", "--js-flags=--expose-gc"] } } },
     { name: "webgpu", use: { browserName: "chromium", launchOptions: { executablePath: exe, args: ["--enable-precise-memory-info", "--js-flags=--expose-gc", ...gpuArgs] } } },

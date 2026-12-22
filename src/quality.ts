@@ -8,6 +8,9 @@ export const DEFAULT_QUALITY: QualityThresholds = {
   maxFaceRatio: 0.85,
   minSharpness: 40,
   minBrightness: 70,
+  minSceneWhite: 140,
+  minHighlight: 60,
+  maxClippedLow: 0.2,
   maxBrightness: 210,
   maxYaw: 20,
   maxPitch: 20,
@@ -21,6 +24,9 @@ const RANGES: Record<keyof QualityThresholds, [number, number]> = {
   maxFaceRatio: [0.05, 10],
   minSharpness: [0, 100000],
   minBrightness: [0, 255],
+  minSceneWhite: [0, 256],
+  minHighlight: [0, 255],
+  maxClippedLow: [0, 1],
   maxBrightness: [0, 255],
   maxYaw: [0, 180],
   maxPitch: [0, 180],
@@ -41,7 +47,12 @@ export function qualityThresholds(over: Partial<Record<keyof QualityThresholds, 
 
 export interface FaceStats {
   sharpness: number;
+  /** Mean luma of the inner face (eyes to mouth, without hair and background). */
   brightness: number;
+  /** The bright parts of the inner face: 95% of its pixels are darker than this. */
+  highlight: number;
+  /** The bright parts of the whole picture: 99% of it is darker than this. Shows how much light there is, whatever the skin tone. */
+  sceneWhite: number;
   /** Share of face pixels at or above 250. */
   clippedHigh: number;
   /** Share of face pixels at or below 8. */
@@ -63,39 +74,73 @@ function laplacianVariance(g: Float32Array, W: number, H: number): number {
   return m2 / Math.max(1, n) - mean * mean;
 }
 
+const SIDE = 128;
+
+/** Luma of a region averaged down to w x h. See-through parts count as white. */
+function lumaOf(s: Source, x: number, y: number, rw: number, rh: number, w: number, h: number): Float32Array {
+  // The shrink must be the same in every browser: drawImage picks single pixels in Firefox
+  // and WebKit, which reads as false sharpness (about 3x higher than Chromium for the same photo).
+  const k = Math.min(1, 1024 / Math.max(rw, rh));
+  const cw = Math.max(1, Math.round(rw * k)), ch = Math.max(1, Math.round(rh * k));
+  const px = areaAverage(ctx2d(shrink(s.src, x, y, rw, rh, cw, ch, "#fff")).getImageData(0, 0, cw, ch).data, cw, ch, w, h);
+  const g = new Float32Array(w * h);
+  for (let i = 0, j = 0; i < g.length; i++, j += 3) g[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
+  return g;
+}
+
+/** The value that a share p (0..1) of the pixels stay under. */
+function percentile(g: Float32Array, p: number): number {
+  const sorted = Float32Array.from(g).sort();
+  return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0;
+}
+
 /**
- * Light and sharpness of the face, measured on a 128 px wide crop.
- * Sharpness is the Laplacian variance after the crop is normalised to a fixed contrast
+ * Light and sharpness of the face. Sharpness is measured on a 128 px wide crop of the face box.
+ * It is the Laplacian variance after the crop is normalised to a fixed contrast
  * (standard deviation 40), so a dark but sharp face fails only the light check.
  */
 export function faceStats(s: Source, face: Face): FaceStats {
   const { x, y, w, h } = face.box;
-  const W = 128;
-  const H = Math.max(8, Math.round((128 * h) / Math.max(1, w)));
-  // The shrink to 128 px must be the same in every browser: drawImage picks single pixels in Firefox
-  // and WebKit, which reads as false sharpness (about 3x higher than Chromium for the same photo).
-  const k = Math.min(1, 1024 / Math.max(w, h));
-  const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
-  const crop = shrink(s.src, x, y, w, h, cw, ch);
-  const px = areaAverage(ctx2d(crop).getImageData(0, 0, cw, ch).data, cw, ch, W, H);
-  const n = W * H;
-  const g = new Float32Array(n);
-  let sum = 0, hi = 0, lo = 0;
-  for (let i = 0, j = 0; i < n; i++, j += 3) {
-    const v = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
-    g[i] = v;
-    sum += v;
+  const W = SIDE;
+  const H = Math.max(8, Math.round((SIDE * h) / Math.max(1, w)));
+  const g = lumaOf(s, x, y, w, h, W, H);
+  let sum = 0;
+  for (const v of g) sum += v;
+  const mean = sum / g.length;
+  let v2 = 0;
+  for (const v of g) v2 += (v - mean) ** 2;
+  const std = Math.sqrt(v2 / g.length);
+  // Below a std of 8 there is too little detail to normalise without amplifying noise.
+  const norm = 40 / Math.max(std, 8);
+  for (let i = 0; i < g.length; i++) g[i] = (g[i] - mean) * norm;
+  // Light: the same region and sizes as sightradar-face-capture, so both give the same verdict.
+  const inner = lumaOf(s, x + w * 0.15, y + h * 0.2, w * 0.7, h * 0.7, SIDE, SIDE);
+  let light = 0, hi = 0, lo = 0;
+  for (const v of inner) {
+    light += v;
     if (v >= 250) hi++;
     else if (v <= 8) lo++;
   }
-  const mean = sum / n;
-  let v2 = 0;
-  for (let i = 0; i < n; i++) v2 += (g[i] - mean) ** 2;
-  const std = Math.sqrt(v2 / n);
-  // Below a std of 8 there is too little detail to normalise without amplifying noise.
-  const norm = 40 / Math.max(std, 8);
-  for (let i = 0; i < n; i++) g[i] = (g[i] - mean) * norm;
-  return { brightness: mean, sharpness: laplacianVariance(g, W, H), clippedHigh: hi / n, clippedLow: lo / n };
+  return {
+    sharpness: laplacianVariance(g, W, H),
+    brightness: light / inner.length,
+    highlight: percentile(inner, 0.95),
+    sceneWhite: percentile(lumaOf(s, 0, 0, s.width, s.height, SIDE, SIDE), 0.99),
+    clippedHigh: hi / inner.length,
+    clippedLow: lo / inner.length,
+  };
+}
+
+/**
+ * Too little light on the face? This judges the light, not the skin: a dark face in good light has a low
+ * mean too, but it still has bright highlights and there are bright things around it. So a low mean only
+ * counts when the whole picture is dim as well.
+ */
+export function tooDark(
+  f: { brightness: number; highlight: number; sceneWhite: number; clippedLow: number },
+  t: { minBrightness: number; minSceneWhite: number; minHighlight: number; maxClippedLow: number },
+): boolean {
+  return (f.brightness < t.minBrightness && f.sceneWhite < t.minSceneWhite) || f.highlight < t.minHighlight || f.clippedLow > t.maxClippedLow;
 }
 
 const TIPS: Record<string, string> = {
@@ -153,7 +198,7 @@ export function scoreQuality(
   if (face) {
     if (checks.faceSizePx < t.minFacePx) fail("faceSizePx", TIPS.faceSizePx);
     if (frame !== "ok") fail("inFrame", frame === "close" ? TIPS.tooClose : TIPS.cutOff);
-    if (checks.brightness < t.minBrightness) fail("brightness", TIPS.brightnessLow);
+    if (stats && tooDark(stats, t)) fail("brightness", TIPS.brightnessLow);
     else if (checks.brightness > t.maxBrightness) fail("brightness", TIPS.brightnessHigh);
     if (checks.sharpness < t.minSharpness) fail("sharpness", TIPS.sharpness);
     if (landmarksUnavailable) {
@@ -179,6 +224,8 @@ export function scoreQuality(
     faces,
     width: size.width,
     height: size.height,
+    highlight: Math.round(stats?.highlight ?? 0),
+    sceneWhite: Math.round(stats?.sceneWhite ?? 0),
     clippedHigh: stats?.clippedHigh ?? 0,
     clippedLow: stats?.clippedLow ?? 0,
     eyeBlinkLeft: blinkL,
